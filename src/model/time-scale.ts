@@ -896,8 +896,9 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 */
 	public zoom(zoomPoint: Coordinate, scale: number): void {
 		const floatIndexAtZoomPoint = this._coordinateToFloatIndex(zoomPoint);
-		const slotsBefore = this._slots;
-		const slotAtZoomPoint = slotsBefore === null ? 0 : this._slotAt(slotsBefore, zoomPoint);
+		const logicalAnchor = this._slots === null
+			? floatIndexAtZoomPoint + 0.5
+			: this._slots.slotToLogical(this._slotAt(this._slots, zoomPoint));
 
 		const barSpacing = this.barSpacing();
 		const newBarSpacing = barSpacing + scale * (barSpacing / 10);
@@ -907,11 +908,11 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 		if (!this._options.rightBarStaysOnScroll) {
 			// and then correct right offset to move index under zoomPoint back to its coordinate
-			// a range listener may have set or cleared the widths; the slot anchor is only valid within one layout
-			if (slotsBefore === null || this._slots === null) {
+			// a range listener can change the widths while the bar spacing is being set
+			if (this._slots === null) {
 				this.setRightOffset(this.rightOffset() + (floatIndexAtZoomPoint - this._coordinateToFloatIndex(zoomPoint)));
 			} else {
-				this._applySlotRightOffset(this._rightOffset + slotAtZoomPoint - this._slotAt(this._slots, zoomPoint));
+				this._applySlotRightOffset(this._rightOffset + this._slots.logicalToSlot(logicalAnchor) - this._slotAt(this._slots, zoomPoint));
 			}
 		}
 	}
@@ -1391,8 +1392,9 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			return;
 		}
 		this._refreshSlotBarSpacing();
-		this._compensateRightOffset(slotShift);
+		// a range listener can start an animation at the compensated offset
 		this._model.shiftTimeScaleAnimation(slotShift);
+		this._compensateRightOffset(slotShift);
 	}
 
 	private _slotWidthKey(time: InternalHorzScaleItem): InternalHorzScaleItemKey {
@@ -1693,8 +1695,11 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	/** With slot widths the nearest bar is the nearest in pixels, not in index distance. */
 	private _findNearestSlotWithData(index: TimePointIndex, x: Coordinate): TimePointIndex {
 		const count = this._points.length;
-		let left = Math.min(index - 1, count - 1) as TimePointIndex;
-		let right = Math.max(index + 1, 0) as TimePointIndex;
+		if (index < 0 || index >= count) {
+			return index;
+		}
+		let left = (index - 1) as TimePointIndex;
+		let right = (index + 1) as TimePointIndex;
 		// visit candidates in order of pixel distance, so the search stops at the nearest one
 		while (left >= 0 || right < count) {
 			const leftDistance = left >= 0 ? Math.abs(x - this.indexToCoordinate(left)) : Infinity;

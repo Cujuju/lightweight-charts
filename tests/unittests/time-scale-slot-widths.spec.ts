@@ -22,7 +22,7 @@ import { LocalizationOptions } from '../../src/model/localization-options';
 import { RangeImpl } from '../../src/model/range-impl';
 import { Series } from '../../src/model/series';
 import { SeriesLinePaneView } from '../../src/model/series/line-pane-view';
-import { maxSlotWidth, minSlotWidth, normalizeSlotWidth, SlotLayout } from '../../src/model/slot-layout';
+import { defaultSlotWidth, maxSlotWidth, minSlotWidth, normalizeSlotWidth, SlotLayout } from '../../src/model/slot-layout';
 import { TickMarks } from '../../src/model/tick-marks';
 import { Logical, TickMarkWeightValue, TimePointIndex, TimeScalePoint } from '../../src/model/time-data';
 import { HorzScaleOptions, InternalSlotWidth, TimeScale } from '../../src/model/time-scale';
@@ -284,6 +284,22 @@ describe('TimeScale slot widths', () => {
 		expect(ts.rightOffset()).to.be.closeTo(-40, precision);
 	});
 
+	it('starts a range listener animation at the compensated offset after a width change', (t: TestContext) => {
+		const firstFrame = 1000;
+		const scrolledBackOffset = -20;
+		t.mock.method(performance, 'now', () => firstFrame);
+		const { model, animations } = animatedModel();
+		const timestamps = range(barCount);
+		const ts = createTimeScale({}, timestamps, model);
+		model.recalculateAllPanes = () => ts.visibleLogicalRange();
+		ts.setRightOffset(scrolledBackOffset);
+		ts.logicalRangeChanged().subscribe(() => ts.scrollToOffsetAnimated(0), undefined, true);
+
+		ts.setSlotWidths(slotWidths(timestamps));
+		expect(animations).to.have.length(1);
+		expect(animations[0].getPosition(firstFrame)).to.equal(ts.slotRightOffset());
+	});
+
 	it('never passes the target when widths change between animation frames', (t: TestContext) => {
 		const start = 1000;
 		const duration = 1000;
@@ -519,6 +535,27 @@ describe('TimeScale slot widths', () => {
 		ts.zoom(zoomPoint, 3);
 		expect(ts.indexToCoordinate(150 as TimePointIndex)).to.be.closeTo(zoomPoint, precision);
 		expect(marginAtBase(ts)).to.be.lessThan(0);
+	});
+
+	it('keeps the logical position under the pointer when a range listener widens its slot during zoom', () => {
+		const anchor = 150 as TimePointIndex;
+		const time = internalTime(anchor);
+		const initialWideSlot = 3;
+		const offsetInDefaultSlots = 0.25;
+		const zoomScale = 1;
+		for (const initialWidth of [initialWideSlot, defaultSlotWidth]) {
+			const model = modelMock();
+			const ts = createTimeScale({}, range(barCount), model);
+			model.recalculateAllPanes = () => ts.visibleLogicalRange();
+			ts.setSlotWidths([{ time, width: initialWidth }]);
+			const fractionFromCenter = offsetInDefaultSlots / initialWidth;
+			const pointer = (ts.indexToCoordinate(anchor) + fractionFromCenter * ts.slotWidth(anchor)) as Coordinate;
+			ts.logicalRangeChanged().subscribe(() => ts.updateSlotWidths([{ time, width: maxSlotWidth }]), undefined, true);
+
+			ts.zoom(pointer, zoomScale);
+			expect(ts.slotWidth(anchor)).to.equal(maxSlotWidth * ts.barSpacing());
+			expect(ts.indexToCoordinate(anchor) + fractionFromCenter * ts.slotWidth(anchor)).to.be.closeTo(pointer, precision);
+		}
 	});
 
 	it('keeps scrolled-back bars in place when a bar right of the pane changes width', () => {
@@ -1395,6 +1432,21 @@ describe('TimeScale slot widths', () => {
 		const whitespaceCenter = ts.indexToCoordinate(1 as TimePointIndex);
 
 		expect(ts.coordinateToIndex(whitespaceCenter, true)).to.equal(2);
+	});
+
+	it('keeps crosshair indices in the margins when ignoring whitespace with slot widths', () => {
+		const timestamps = [0, 1];
+		const model = modelMock();
+		const series = { fulfilledIndices: () => timestamps } as unknown as Series<'Line'>;
+		model.serieses = () => [series];
+		const ts = createTimeScale({ ignoreWhitespaceIndices: true }, timestamps, model);
+		ts.setSlotWidths([{ time: internalTime(0), width: maxSlotWidth }]);
+		const marginBars = 1;
+		ts.setRightOffset(marginBars);
+
+		for (const index of [timestamps.length, -1]) {
+			expect(ts.coordinateToIndex(ts.indexToCoordinate(index as TimePointIndex), true)).to.equal(index);
+		}
 	});
 
 	it('stops the whitespace search at the nearest populated slot', () => {
