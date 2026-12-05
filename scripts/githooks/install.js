@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,25 +16,26 @@ function fixPath(p) {
 	return p.replace(/\\/g, '/');
 }
 
-function getGitRoot() {
-	let directory = fs.realpathSync(__dirname);
+const packageRoot = fs.realpathSync(path.join(__dirname, '..', '..'));
 
-	// eslint-disable-next-line no-constant-condition
-	while (true) {
-		const gitDir = path.join(directory, '.git');
-		if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory()) {
-			return fixPath(directory);
+function git(...args) {
+	return execFileSync('git', args, { cwd: packageRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+}
+
+/**
+ * Hooks folder of this package's own repository, or null when the package is not
+ * the top of a work tree (a plain copy nested in another repo, or no git at all).
+ * Asks git, so linked worktrees and core.hooksPath resolve correctly.
+ */
+function getHooksDir() {
+	try {
+		if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== packageRoot) {
+			return null;
 		}
-
-		const prevDirectory = directory;
-		directory = path.join(directory, '..');
-
-		if (prevDirectory === directory) {
-			break;
-		}
+		return path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks'));
+	} catch (e) {
+		return null;
 	}
-
-	return null;
 }
 
 function getHookScript(pathToFolder) {
@@ -51,16 +53,15 @@ fi`;
 }
 
 function main() {
-	const gitRoot = getGitRoot();
-	if (gitRoot === null) {
-		console.error(`${redColor}It seems that it isn't a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
+	const hooksDir = getHooksDir();
+	if (hooksDir === null) {
+		console.error(`${redColor}Not the top of a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
 		return;
 	}
 
 	console.log(`${magentaColor}Installing githooks...${noColor}`);
 
 	const targetDir = fs.realpathSync(__dirname);
-	const hooksDir = path.join(gitRoot, '.git', 'hooks');
 	if (!fs.existsSync(hooksDir)) {
 		fs.mkdirSync(hooksDir, { recursive: true });
 	}
@@ -81,7 +82,7 @@ function main() {
 		fs.chmodSync(hookEntry, '0755');
 	}
 
-	console.log(`${magentaColor}Installed to ${gitRoot}${noColor}`);
+	console.log(`${magentaColor}Installed to ${hooksDir}${noColor}`);
 }
 
 main();
