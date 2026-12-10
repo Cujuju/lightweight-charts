@@ -1344,18 +1344,19 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			this._commonTransitionStartState.rightOffset -= slotShift;
 		}
 
-		// record the applied shift before the update notifies listeners, which may change the widths again
 		const rightOffsetBefore = this._rightOffset;
-		this._visibleRangeInvalidated = true;
-		this._rightOffset = rightOffsetBefore - slotShift;
-		this._correctOffset();
+		const compensationBefore = this._slots === null ? null : this._appendCompensation;
+		this._applySlotRightOffset(rightOffsetBefore - slotShift);
+		if (compensationBefore === null) {
+			this._appendCompensation += rightOffsetBefore - this._rightOffset;
+			return;
+		}
+		// The final offset includes any nested width changes made by listeners.
 		// not finite while the offset awaits its first clamp
 		const applied = rightOffsetBefore - this._rightOffset;
 		if (Number.isFinite(applied)) {
-			this._appendCompensation += applied;
+			this._appendCompensation = compensationBefore + applied;
 		}
-		this._model.recalculateAllPanes();
-		this._model.lightUpdate();
 	}
 
 	private _storeSlotWidths(widths: readonly InternalSlotWidth[], replaceAll: boolean): void {

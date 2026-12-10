@@ -1159,6 +1159,31 @@ describe('TimeScale slot widths', () => {
 		ts.endScroll();
 	});
 
+	for (const useSlotWidths of [false, true]) {
+		it(`keeps the kinetic sample across a listener resize ${useSlotWidths ? 'with' : 'without'} slot widths`, (t: TestContext) => {
+			const initialWidth = 100;
+			const resizedWidth = 150;
+			const barSpacing = 10;
+			const timestamps = range(20);
+			const model = modelMock();
+			const ts = createTimeScale({ fixLeftEdge: true, barSpacing }, timestamps, model);
+			ts.setWidth(initialWidth);
+			if (useSlotWidths) {
+				ts.setSlotWidths(slotWidths(timestamps));
+			}
+			ts.setRightOffset(-timestamps.length);
+			ts.startScroll(0 as Coordinate);
+			const offsetBefore = ts.slotRightOffset();
+			const kineticBefore = ts.kineticScrollPosition();
+			t.mock.method(model, 'recalculateAllPanes', () => ts.setWidth(resizedWidth), { times: 1 });
+
+			ts.shiftRightOffset(1);
+			expect(ts.slotRightOffset()).to.be.greaterThan(offsetBefore);
+			expect(ts.kineticScrollPosition()).to.equal(kineticBefore);
+			ts.endScroll();
+		});
+	}
+
 	it('counts a nested width change from a range listener once in the kinetic sample', () => {
 		const model = chartModel({ barSpacing: 10 }, 100);
 		const ts = model.timeScale();

@@ -38,7 +38,7 @@ class SlotBoxesRenderer implements IPrimitivePaneRenderer {
 				const top = Math.round(box.top * verticalPixelRatio);
 				const bottom = Math.round(box.bottom * verticalPixelRatio);
 				// leave one bitmap pixel between neighbouring boxes
-				context.fillRect(left, top, Math.max(1, right - left - 1), Math.max(1, bottom - top));
+				context.fillRect(left, Math.min(top, bottom), Math.max(1, right - left - 1), Math.max(1, Math.abs(bottom - top)));
 			}
 		});
 	}
