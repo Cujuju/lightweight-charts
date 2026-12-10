@@ -23,7 +23,7 @@ import { RangeImpl } from '../../src/model/range-impl';
 import { Series } from '../../src/model/series';
 import { SeriesLinePaneView } from '../../src/model/series/line-pane-view';
 import { defaultSlotWidth, maxSlotWidth, minSlotWidth, normalizeSlotWidth, SlotLayout } from '../../src/model/slot-layout';
-import { TickMarks } from '../../src/model/tick-marks';
+import { TickMark, TickMarks } from '../../src/model/tick-marks';
 import { Logical, TickMarkWeightValue, TimePointIndex, TimeScalePoint } from '../../src/model/time-data';
 import { HorzScaleOptions, InternalSlotWidth, TimeScale } from '../../src/model/time-scale';
 import { LineStyle, LineType } from '../../src/renderers/draw-line';
@@ -1484,18 +1484,48 @@ describe('TimeScale slot widths', () => {
 });
 
 describe('TickMarks with slot widths', () => {
-	it('shows all six daily labels when half-width slots fit uniform distribution', (t: TestContext) => {
+	function dailyTimeScale(t: TestContext, count: number, width: number): TimeScale<Time> {
 		const model = chartModel({ uniformDistribution: true, barSpacing: 180 });
 		const ts = model.timeScale();
 		const secondsPerDay = 86400;
-		const timestamps = range(6, 1).map((day: number) => day * secondsPerDay);
+		const timestamps = range(count, 1).map((day: number) => day * secondsPerDay);
 		const dailyPoints = points(timestamps);
 		behavior.fillWeightsForPoints(dailyPoints, 0);
 		t.mock.method(behavior, 'formatTickmark', () => 'day');
 		model.updateTimeScale(timestamps.length - 1 as TimePointIndex, dailyPoints, 0);
-		ts.setSlotWidths(dailyPoints.map(({ time }: TimeScalePoint) => ({ time, width: 0.5 })));
+		ts.setSlotWidths(dailyPoints.map(({ time }: TimeScalePoint) => ({ time, width })));
+		return ts;
+	}
 
-		expect(ts.marks()).to.have.length(timestamps.length);
+	it('shows all six daily labels when half-width slots fit uniform distribution', (t: TestContext) => {
+		expect(dailyTimeScale(t, 6, 0.5).marks()).to.have.length(6);
+	});
+
+	it('shows all six daily labels with 0.48-width slots at 180 px spacing', (t: TestContext) => {
+		expect(dailyTimeScale(t, 6, 0.48).marks()).to.have.length(6);
+	});
+
+	it('shows all nine daily labels after fitting 0.28-width slots into the pane', (t: TestContext) => {
+		const ts = dailyTimeScale(t, 9, 0.28);
+		ts.fitContent();
+		expect(ts.marks()).to.have.length(9);
+	});
+
+	it('uses the actual label clearance at 0.3-width slot boundaries', () => {
+		const count = 6;
+		const width = 0.3;
+		const spacing = 180;
+		const clearanceMargin = 0.02;
+		const layout = new SlotLayout();
+		layout.update(count, 0, () => width);
+		const tickMarks = new TickMarks<Time>();
+		tickMarks.setTimeScalePoints(points(range(count)), 0);
+		tickMarks.setUniformDistribution(true);
+		const marks = (clearance: number): readonly TickMark[] => tickMarks.build(spacing, clearance * spacing, false, new Map(), 0, layout);
+
+		expect(marks(width - clearanceMargin)).to.have.length(count);
+		expect(marks(width)).to.have.length(count);
+		expect(marks(width + clearanceMargin)).to.have.length(0);
 	});
 
 	it('rebuilds ticks when a replacement layout has the same revision', () => {

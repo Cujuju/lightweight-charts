@@ -2,11 +2,11 @@ import { lowerBound } from '../helpers/algorithms';
 import { ensureDefined } from '../helpers/assertions';
 
 import { InternalHorzScaleItem } from './ihorz-scale-behavior';
-import { minSlotWidth, SlotLayout } from './slot-layout';
+import { SlotLayout } from './slot-layout';
 import { TickMarkWeightValue, TimePointIndex, TimeScalePoint } from './time-data';
 
-// Round fractional label clearance in steps so zooming can reuse cached marks.
-const slotLabelClearanceStep = minSlotWidth;
+// Covers about 54 ULPs at 10 million slots and amounts to 0.0001 px at 1,000 px per slot.
+const slotPositionTolerance = 1e-7;
 
 /**
  * Tick mark for the horizontal scale.
@@ -23,7 +23,7 @@ export interface TickMark {
 }
 
 interface MarksCache {
-	maxIndexesPerMark: number;
+	labelClearance: number;
 	indicesWithDataId: number;
 	checkIndicesForData: boolean;
 	slots: SlotLayout | null;
@@ -64,24 +64,24 @@ export class TickMarks<HorzScaleItem> {
 	}
 
 	public build(spacing: number, maxWidth: number, checkIndicesForData: boolean, indicesWithDataMap: Map<TimePointIndex, boolean>, indicesWithDataId: number, slots: SlotLayout | null = null): readonly TickMark[] {
-		const maxIndexesPerMark = slots === null ? Math.ceil(maxWidth / spacing) :
-			Math.ceil(maxWidth / spacing / slotLabelClearanceStep) * slotLabelClearanceStep;
+		const labelClearance = slots === null ? Math.ceil(maxWidth / spacing) : maxWidth / spacing;
 		const slotsRevision = slots === null ? null : slots.revision();
 		if (
 			this._cache === null ||
-			this._cache.maxIndexesPerMark !== maxIndexesPerMark ||
+			this._cache.labelClearance !== labelClearance ||
 			indicesWithDataId !== this._cache.indicesWithDataId ||
 			checkIndicesForData !== this._cache.checkIndicesForData ||
 			slots !== this._cache.slots ||
 			slotsRevision !== this._cache.slotsRevision
 		) {
+			const minimumDistance = slots === null ? labelClearance : labelClearance - slotPositionTolerance;
 			this._cache = {
 				indicesWithDataId,
 				checkIndicesForData,
 				slots,
 				slotsRevision,
-				marks: this._buildMarksImpl(maxIndexesPerMark, checkIndicesForData, indicesWithDataMap, slots),
-				maxIndexesPerMark,
+				marks: this._buildMarksImpl(minimumDistance, checkIndicesForData, indicesWithDataMap, slots),
+				labelClearance,
 			};
 		}
 
@@ -112,7 +112,7 @@ export class TickMarks<HorzScaleItem> {
 		}
 	}
 
-	private _buildMarksImpl(maxIndexesPerMark: number, checkIndicesForData: boolean, indicesWithDataMap: Map<TimePointIndex, boolean>, slots: SlotLayout | null): readonly TickMark[] {
+	private _buildMarksImpl(minimumDistance: number, checkIndicesForData: boolean, indicesWithDataMap: Map<TimePointIndex, boolean>, slots: SlotLayout | null): readonly TickMark[] {
 		let marks: TickMark[] = [];
 
 		const canBeIncluded = (mark: TickMark): boolean => !checkIndicesForData || indicesWithDataMap.has(mark.index);
@@ -156,8 +156,8 @@ export class TickMarks<HorzScaleItem> {
 				}
 
 				if (
-					rightIndex - currentIndex >= maxIndexesPerMark &&
-					currentIndex - leftIndex >= maxIndexesPerMark &&
+					rightIndex - currentIndex >= minimumDistance &&
+					currentIndex - leftIndex >= minimumDistance &&
 					canBeIncluded(mark)
 				) {
 					// TickMark fits. Place it into new array
