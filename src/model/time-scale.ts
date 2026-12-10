@@ -673,8 +673,9 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 */
 	public shiftRightOffset(delta: number): number {
 		const nextIndex = this.baseIndex() + 1;
-		const slotShift = this._slots === null ? delta : this._slots.start(nextIndex) - this._slots.start(nextIndex - delta);
-		this._compensateRightOffset(slotShift);
+		const slots = this._slots;
+		const slotShift = slots === null ? delta : slots.start(nextIndex) - slots.start(nextIndex - delta);
+		this._compensateRightOffset(slotShift, slots === null);
 		return slotShift;
 	}
 
@@ -1339,15 +1340,15 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 * Moves the right offset `slotShift` slots to the left, along with a drag in progress and the kinetic sample.
 	 * A drag and an animation take the requested shift, not the clamped one, so they stay anchored once back in range.
 	 */
-	private _compensateRightOffset(slotShift: number): void {
+	private _compensateRightOffset(slotShift: number, startedAsUniformAppend: boolean = false): void {
 		if (this._commonTransitionStartState !== null) {
 			this._commonTransitionStartState.rightOffset -= slotShift;
 		}
 
 		const rightOffsetBefore = this._rightOffset;
-		const compensationBefore = this._slots === null ? null : this._appendCompensation;
+		const compensationBefore = this._appendCompensation;
 		this._applySlotRightOffset(rightOffsetBefore - slotShift);
-		if (compensationBefore === null) {
+		if (startedAsUniformAppend && this._slots === null) {
 			this._appendCompensation += rightOffsetBefore - this._rightOffset;
 			return;
 		}

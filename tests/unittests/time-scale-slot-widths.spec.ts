@@ -1184,6 +1184,44 @@ describe('TimeScale slot widths', () => {
 		});
 	}
 
+	it('keeps the kinetic sample when an append listener sets the first custom width', (t: TestContext) => {
+		const model = chartModel({ barSpacing: 10 });
+		const ts = model.timeScale();
+		const timestamps = range(120);
+		const appendedIndex = timestamps.length as TimePointIndex;
+		model.updateTimeScale(appendedIndex - 1 as TimePointIndex, points(timestamps), 0);
+		ts.setRightOffset(-20);
+		ts.startScroll(0 as Coordinate);
+		const kineticBefore = ts.kineticScrollPosition();
+		const offscreenIndex = 110 as TimePointIndex;
+		const widthBeyondView = { time: internalTime(offscreenIndex), width: 5 };
+		t.mock.method(model, 'recalculateAllPanes', () => ts.updateSlotWidths([widthBeyondView]), { times: 1 });
+
+		model.updateTimeScale(appendedIndex, points([...timestamps, appendedIndex]), appendedIndex);
+		expect(ts.slotLayout()?.width(offscreenIndex)).to.equal(widthBeyondView.width);
+		expect(ts.kineticScrollPosition()).to.equal(kineticBefore);
+		ts.endScroll();
+	});
+
+	it('keeps the kinetic sample when clearing the last width and a listener sets another', (t: TestContext) => {
+		const model = modelMock();
+		const ts = createTimeScale({ barSpacing: 10 }, range(120), model);
+		ts.setSlotWidths([{ time: internalTime(110), width: 5 }]);
+		const barOffset = -20;
+		ts.setRightOffset(barOffset);
+		ts.startScroll(0 as Coordinate);
+		const kineticBefore = ts.kineticScrollPosition();
+		const replacementIndex = 115 as TimePointIndex;
+		const replacementWidth = { time: internalTime(replacementIndex), width: 11 };
+		t.mock.method(model, 'recalculateAllPanes', () => ts.updateSlotWidths([replacementWidth]), { times: 1 });
+
+		ts.setSlotWidths([]);
+		expect(ts.slotLayout()?.width(replacementIndex)).to.equal(replacementWidth.width);
+		expect(ts.rightOffset()).to.equal(barOffset);
+		expect(ts.kineticScrollPosition()).to.equal(kineticBefore);
+		ts.endScroll();
+	});
+
 	it('counts a nested width change from a range listener once in the kinetic sample', () => {
 		const model = chartModel({ barSpacing: 10 }, 100);
 		const ts = model.timeScale();
