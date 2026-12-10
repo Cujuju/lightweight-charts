@@ -157,6 +157,23 @@ describe('SlotLayout', () => {
 });
 
 describe('TimeScale slot widths', () => {
+	it('notifies the crosshair listener once when it reapplies the same slot width', () => {
+		const model = chartModel({});
+		const ts = model.timeScale();
+		const last = barCount - 1 as TimePointIndex;
+		model.updateTimeScale(last, points(range(barCount)), 0);
+		model.setAndSaveCurrentPosition(ts.indexToCoordinate(last), 0 as Coordinate, null, model.panes()[0]);
+		const widths = [{ time: internalTime(last), width: 2 }];
+		let notifications = 0;
+		model.crosshairMoved().subscribe(() => {
+			notifications++;
+			ts.updateSlotWidths(widths);
+		});
+
+		ts.updateSlotWidths(widths);
+		expect(notifications).to.equal(1);
+	});
+
 	it('default widths keep coordinates bit-identical', () => {
 		const reference = coordinates(createTimeScale(), barCount);
 
@@ -1467,6 +1484,20 @@ describe('TimeScale slot widths', () => {
 });
 
 describe('TickMarks with slot widths', () => {
+	it('shows all six daily labels when half-width slots fit uniform distribution', (t: TestContext) => {
+		const model = chartModel({ uniformDistribution: true, barSpacing: 180 });
+		const ts = model.timeScale();
+		const secondsPerDay = 86400;
+		const timestamps = range(6, 1).map((day: number) => day * secondsPerDay);
+		const dailyPoints = points(timestamps);
+		behavior.fillWeightsForPoints(dailyPoints, 0);
+		t.mock.method(behavior, 'formatTickmark', () => 'day');
+		model.updateTimeScale(timestamps.length - 1 as TimePointIndex, dailyPoints, 0);
+		ts.setSlotWidths(dailyPoints.map(({ time }: TimeScalePoint) => ({ time, width: 0.5 })));
+
+		expect(ts.marks()).to.have.length(timestamps.length);
+	});
+
 	it('rebuilds ticks when a replacement layout has the same revision', () => {
 		const tickMarks = new TickMarks<Time>();
 		tickMarks.setTimeScalePoints(points(range(40)), 0);

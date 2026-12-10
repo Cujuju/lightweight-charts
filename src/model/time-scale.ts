@@ -1360,23 +1360,21 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	private _storeSlotWidths(widths: readonly InternalSlotWidth[], replaceAll: boolean): void {
 		// validate everything first so a bad entry leaves the stored widths untouched
-		const normalized = widths.map((entry: InternalSlotWidth) => normalizeSlotWidth(entry.width));
-		const keys = widths.map((entry: InternalSlotWidth) => this._slotWidthKey(entry.time));
+		const updates = new Map<InternalHorzScaleItemKey, number>();
+		for (const { time, width } of widths) {
+			updates.set(this._slotWidthKey(time), normalizeSlotWidth(width));
+		}
 		if (replaceAll) {
-			this._slotWidthByKey.clear();
+			for (const key of this._slotWidthByKey.keys()) {
+				if (!updates.has(key)) {
+					updates.set(key, defaultSlotWidth);
+				}
+			}
 		}
 
-		let firstChangedIndex = replaceAll ? 0 : this._points.length;
-		for (let i = 0; i < widths.length; i++) {
-			if (normalized[i] === defaultSlotWidth) {
-				this._slotWidthByKey.delete(keys[i]);
-			} else {
-				this._slotWidthByKey.set(keys[i], normalized[i]);
-			}
-			const index = replaceAll ? null : this.timeToIndex(widths[i].time, false);
-			if (index !== null) {
-				firstChangedIndex = Math.min(firstChangedIndex, index);
-			}
+		const firstChangedIndex = this._applySlotWidths(updates);
+		if (firstChangedIndex === null) {
+			return;
 		}
 
 		// With the last bar's right edge in view the gap to it is kept, as when following new bars.
@@ -1395,6 +1393,28 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		// a range listener can start an animation at the compensated offset
 		this._model.shiftTimeScaleAnimation(slotShift);
 		this._compensateRightOffset(slotShift);
+	}
+
+	private _applySlotWidths(updates: ReadonlyMap<InternalHorzScaleItemKey, number>): number | null {
+		const pointBeforeKey = (point: TimeScalePoint, key: InternalHorzScaleItemKey): boolean => this._horzScaleBehavior.key(point.time) < key;
+		let changed = false;
+		let firstChangedIndex = this._points.length;
+		for (const [key, width] of updates) {
+			if (width === (this._slotWidthByKey.get(key) ?? defaultSlotWidth)) {
+				continue;
+			}
+			changed = true;
+			if (width === defaultSlotWidth) {
+				this._slotWidthByKey.delete(key);
+			} else {
+				this._slotWidthByKey.set(key, width);
+			}
+			const index = lowerBound(this._points, key, pointBeforeKey, 0, firstChangedIndex);
+			if (index < firstChangedIndex && this._horzScaleBehavior.key(this._points[index].time) === key) {
+				firstChangedIndex = index;
+			}
+		}
+		return changed ? firstChangedIndex : null;
 	}
 
 	private _slotWidthKey(time: InternalHorzScaleItem): InternalHorzScaleItemKey {

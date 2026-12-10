@@ -2,8 +2,11 @@ import { lowerBound } from '../helpers/algorithms';
 import { ensureDefined } from '../helpers/assertions';
 
 import { InternalHorzScaleItem } from './ihorz-scale-behavior';
-import { SlotLayout } from './slot-layout';
+import { minSlotWidth, SlotLayout } from './slot-layout';
 import { TickMarkWeightValue, TimePointIndex, TimeScalePoint } from './time-data';
+
+// Round fractional label clearance in steps so zooming can reuse cached marks.
+const slotLabelClearanceStep = minSlotWidth;
 
 /**
  * Tick mark for the horizontal scale.
@@ -61,7 +64,8 @@ export class TickMarks<HorzScaleItem> {
 	}
 
 	public build(spacing: number, maxWidth: number, checkIndicesForData: boolean, indicesWithDataMap: Map<TimePointIndex, boolean>, indicesWithDataId: number, slots: SlotLayout | null = null): readonly TickMark[] {
-		const maxIndexesPerMark = Math.ceil(maxWidth / spacing);
+		const maxIndexesPerMark = slots === null ? Math.ceil(maxWidth / spacing) :
+			Math.ceil(maxWidth / spacing / slotLabelClearanceStep) * slotLabelClearanceStep;
 		const slotsRevision = slots === null ? null : slots.revision();
 		if (
 			this._cache === null ||
