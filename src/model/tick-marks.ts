@@ -2,11 +2,8 @@ import { lowerBound } from '../helpers/algorithms';
 import { ensureDefined } from '../helpers/assertions';
 
 import { InternalHorzScaleItem } from './ihorz-scale-behavior';
-import { SlotLayout } from './slot-layout';
+import { SlotLayout, slotPositionTolerance } from './slot-layout';
 import { TickMarkWeightValue, TimePointIndex, TimeScalePoint } from './time-data';
-
-// Covers about 54 ULPs at 10 million slots and amounts to 0.0001 px at 1,000 px per slot.
-const slotPositionTolerance = 1e-7;
 
 /**
  * Tick mark for the horizontal scale.

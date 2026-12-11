@@ -9,6 +9,7 @@ import { chartOptionsDefaults } from '../../src/api/options/chart-options-defaul
 import { timeScaleOptionsDefaults } from '../../src/api/options/time-scale-options-defaults';
 import { TimeScaleApi } from '../../src/api/time-scale-api';
 import { TimeAxisWidget } from '../../src/gui/time-axis-widget';
+import { ensureNotNull } from '../../src/helpers/assertions';
 import { Delegate } from '../../src/helpers/delegate';
 import { BarPrice } from '../../src/model/bar';
 import { ChartModel } from '../../src/model/chart-model';
@@ -16,7 +17,7 @@ import { Coordinate } from '../../src/model/coordinate';
 import { HorzScaleBehaviorTime } from '../../src/model/horz-scale-behavior-time/horz-scale-behavior-time';
 import { Time, UTCTimestamp } from '../../src/model/horz-scale-behavior-time/types';
 import { InternalHorzScaleItem } from '../../src/model/ihorz-scale-behavior';
-import { ITimeScaleAnimation } from '../../src/model/invalidate-mask';
+import { InvalidateMask, ITimeScaleAnimation, TimeScaleInvalidationType } from '../../src/model/invalidate-mask';
 import { ISeries } from '../../src/model/iseries';
 import { LocalizationOptions } from '../../src/model/localization-options';
 import { RangeImpl } from '../../src/model/range-impl';
@@ -29,6 +30,7 @@ import { HorzScaleOptions, InternalSlotWidth, TimeScale } from '../../src/model/
 import { LineStyle, LineType } from '../../src/renderers/draw-line';
 
 const behavior = new HorzScaleBehaviorTime();
+const axis = { sizeChanged: () => new Delegate<number, number>() } as unknown as TimeAxisWidget<Time>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const localization: LocalizationOptions<Time> = {} as any;
 const precision = 1e-6;
@@ -227,6 +229,25 @@ describe('TimeScale slot widths', () => {
 		expect(ts.indexToCoordinate(20 as TimePointIndex) - ts.slotWidth(20 as TimePointIndex) / 2).to.be.closeTo(-1, precision);
 		expect(ts.indexToCoordinate(120 as TimePointIndex) + ts.slotWidth(120 as TimePointIndex) / 2).to.be.closeTo(paneWidth - 1, precision);
 	});
+
+	for (const width of [1.3, 1.1]) {
+		it(`round-trips the exact visible time range with slot width ${width}`, () => {
+			const model = chartModel({});
+			const ts = model.timeScale();
+			model.updateTimeScale(barCount - 1 as TimePointIndex, points(range(barCount)), 0);
+			model.setTargetLogicalRange = ts.setLogicalRange.bind(ts);
+			const api = new TimeScaleApi(model, axis, behavior);
+			api.setSlotWidths([{ time: 12 as UTCTimestamp, width }]);
+			const requested = { from: 10 as UTCTimestamp, to: 20 as UTCTimestamp };
+			api.setVisibleRange(requested);
+			const visible = ensureNotNull(api.getVisibleRange());
+			const before = coordinates(ts, barCount);
+			api.setVisibleRange(visible);
+			expect(visible).to.deep.equal(requested);
+			expect(api.getVisibleRange()).to.deep.equal(requested);
+			expect(coordinates(ts, barCount)).to.deep.equal(before);
+		});
+	}
 
 	it('fitContent fits every slot into the pane', () => {
 		const ts = createTimeScale({ minBarSpacing: 0 });
@@ -850,6 +871,43 @@ describe('TimeScale slot widths', () => {
 		expect(marginAtBase(ts)).to.be.closeTo(20, precision);
 	});
 
+	for (const order of ['before', 'after']) {
+		it(`keeps a negative pixel margin when data arrives ${order} the first frame`, () => {
+			const options = chartOptionsDefaults<Time>();
+			const rightOffsetPixels = -20;
+			options.timeScale = { ...options.timeScale, barSpacing: 10, rightOffsetPixels };
+			const frame = InvalidateMask.light();
+			const model = new ChartModel<Time>(frame.merge.bind(frame), options, behavior);
+			const ts = model.timeScale();
+			const last = 19 as TimePointIndex;
+			ts.setSlotWidths([{ time: internalTime(last), width: 5 }]);
+			const load = (): void => model.updateTimeScale(last, points(range(last + 1)), 0);
+			if (order === 'before') {
+				load();
+			}
+			ts.setWidth(paneWidth);
+			for (const action of frame.timeScaleInvalidations()) {
+				if (action.type === TimeScaleInvalidationType.ApplyRightOffset && action.slotUnits) {
+					ts.setSlotRightOffset(action.value);
+				}
+			}
+			if (order === 'after') {
+				load();
+			}
+			expect(marginAtBase(ts)).to.equal(rightOffsetPixels);
+		});
+	}
+
+	it('counts a negative animation frame in bars after scrolling away from a pixel margin', () => {
+		const model = chartModel({ barSpacing: 10, rightOffsetPixels: 20 });
+		const ts = model.timeScale();
+		ts.restoreDefault();
+		ts.setSlotWidths([{ time: internalTime(19), width: 5 }]);
+		ts.setAnimatedRightOffset(-2);
+		model.updateTimeScale(19 as TimePointIndex, points(range(20)), 0);
+		expect(ts.rightOffset()).to.equal(-2);
+	});
+
 	it('counts a negative right offset option in bars when widths arrive before the first sizing', () => {
 		const options = chartOptionsDefaults<Time>();
 		options.timeScale = { ...options.timeScale, rightOffset: -3 };
@@ -1436,7 +1494,6 @@ describe('TimeScale slot widths', () => {
 		const model = modelMock();
 		const ts = createTimeScale({}, range(barCount), model);
 		model.timeScale = () => ts;
-		const axis = { sizeChanged: () => new Delegate<number, number>() } as unknown as TimeAxisWidget<Time>;
 		const api = new TimeScaleApi(model, axis, behavior);
 		api.setSlotWidths([{ time: 0 as UTCTimestamp, width: 2 }]);
 		expect(() => api.setSlotWidths([{ time: 'not a date', width: 3 }])).to.throw(RangeError);

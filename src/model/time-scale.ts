@@ -11,7 +11,7 @@ import { FormattedLabelsCache } from './formatted-labels-cache';
 import { IHorzScaleBehavior, InternalHorzScaleItem, InternalHorzScaleItemKey } from './ihorz-scale-behavior';
 import { LocalizationOptions } from './localization-options';
 import { areRangesEqual, RangeImpl } from './range-impl';
-import { defaultSlotWidth, normalizeSlotWidth, SlotLayout } from './slot-layout';
+import { defaultSlotWidth, normalizeSlotWidth, SlotLayout, slotPositionTolerance } from './slot-layout';
 import { TickMark, TickMarks } from './tick-marks';
 import {
 	IRange,
@@ -33,6 +33,12 @@ const defaultTickMarkMaxCharacterLength = 8;
  * Append and width compensation reach the minimum by arithmetic, a few ulps off the clamp value.
  */
 const pinnedLeftEdgeRelativeTolerance = 1e-9;
+
+// Strict ranges round outwards, so a slot edge a few ulps off an integer would include another bar.
+function snapLogicalBorder(border: number): number {
+	const nearest = Math.round(border);
+	return Math.abs(border - nearest) <= slotPositionTolerance ? nearest : border;
+}
 
 const enum Constants {
 	DefaultAnimationDuration = 400,
@@ -377,8 +383,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	private readonly _slotWidthByKey: Map<InternalHorzScaleItemKey, number> = new Map();
 	// The right offset in bars before update() changed the points; null once the base index is set.
 	private _barOffsetBeforeUpdate: number | null = null;
-	// Whether a right offset past the last bar, held while there is no base index, was given in bars.
-	// A scrolled-back (negative) offset always counts bars then. Converted to slots when a base index arrives.
+	// Without a base index, bar offsets need conversion on load. Pixel offsets already use slots, regardless of sign.
 	private _emptyScaleOffsetInBars: boolean = true;
 
 	private readonly _horzScaleBehavior: IHorzScaleBehavior<HorzScaleItem>;
@@ -643,18 +648,19 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	/** Sets the right offset in bars. */
 	public setRightOffset(offset: number): void {
-		this._applySlotRightOffset(this._slotOffsetForBars(offset));
 		this._emptyScaleOffsetInBars = true;
+		this._applySlotRightOffset(this._slotOffsetForBars(offset));
 	}
 
 	/** Sets the right offset in default-width slots, the unit kinetic scrolling and pixel offsets use. */
 	public setSlotRightOffset(slotOffset: number): void {
-		this._applySlotRightOffset(slotOffset);
 		this._emptyScaleOffsetInBars = false;
+		this._applySlotRightOffset(slotOffset);
 	}
 
-	/** Applies a frame of scrollToOffsetAnimated(), which keeps the unit the animation started with. */
+	/** A scrolled-back frame counts bars once it moves away from the initial pixel offset. */
 	public setAnimatedRightOffset(position: number): void {
+		this._emptyScaleOffsetInBars ||= position < 0 && position !== this._rightOffset;
 		this._applySlotRightOffset(position);
 	}
 
@@ -838,17 +844,14 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		// update() records the bar offset when the points change; a base index can also move over unchanged points
 		const barOffsetBefore = this._barOffsetBeforeUpdate ?? (this._baseIndexOrNull === null ? null : this.rightOffset());
 		this._barOffsetBeforeUpdate = null;
-		if (baseIndex === null && barOffsetBefore !== null) {
-			if (barOffsetBefore < 0) {
-				// A scrolled-back offset counts bars again once the slots under it are gone.
-				this._rightOffset = barOffsetBefore;
-			}
-			// A gap past the last bar stays as it is, in slots.
-			this._emptyScaleOffsetInBars = false;
+		if (barOffsetBefore !== null) {
+			// With an existing base, only a scrolled-back view keeps its bar count across a base change.
+			this._emptyScaleOffsetInBars = barOffsetBefore < 0;
 		}
 		this._baseIndexOrNull = baseIndex;
-		if (baseIndex !== null && this._slots !== null) {
-			this._rightOffset = this._slotOffsetOnBaseIndex(barOffsetBefore);
+		if (this._emptyScaleOffsetInBars && (baseIndex === null || hadSlots)) {
+			const bars = barOffsetBefore ?? this._rightOffset;
+			this._rightOffset = baseIndex === null ? bars : this._slotOffsetForBars(bars);
 		}
 		this._shiftTransitions(slotOffsetBefore - this._rightOffset);
 		if (this._slots !== null) {
@@ -984,6 +987,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 		const shiftInLogical = (this._scrollStartPoint - x) / this.barSpacing();
 		this._rightOffset = ensureNotNull(this._commonTransitionStartState).rightOffset + shiftInLogical;
+		this._emptyScaleOffsetInBars = this._rightOffset < 0;
 		this._visibleRangeInvalidated = true;
 
 		// do not allow scroll out of visible bars
@@ -1301,19 +1305,6 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		return slots.slotToLogical(slots.start(baseIndex + 1) + slotOffset) - 0.5 - baseIndex;
 	}
 
-	/**
-	 * The right offset in slots under a base index that was just set, with slot widths.
-	 *
-	 * @param barOffsetBefore - The offset in bars under the previous base index, null if there was none.
-	 */
-	private _slotOffsetOnBaseIndex(barOffsetBefore: number | null): number {
-		const bars = barOffsetBefore ?? this._rightOffset;
-		// Scrolled-back offsets and an empty scale's explicit bar offset follow the new base in bars.
-		return bars < 0 || (barOffsetBefore === null && this._emptyScaleOffsetInBars)
-			? this._slotOffsetForBars(bars)
-			: this._rightOffset;
-	}
-
 	/** The final offset includes nested listener changes and can be non-finite before the first sizing. */
 	private _recordOffsetCompensation(slotOffsetBefore: number, compensationBefore: number, uniformAppendGeneration?: number): void {
 		const applied = slotOffsetBefore - this._rightOffset;
@@ -1464,8 +1455,8 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		let leftBorder = rightBorder - newBarsLength + 1;
 		if (this._slots !== null) {
 			const rightEdge = this._rightEdgeSlot(this._slots);
-			leftBorder = this._slots.slotToLogical(rightEdge - newBarsLength) + 0.5;
-			rightBorder = this._slots.slotToLogical(rightEdge) - 0.5;
+			leftBorder = snapLogicalBorder(this._slots.slotToLogical(rightEdge - newBarsLength) + 0.5);
+			rightBorder = snapLogicalBorder(this._slots.slotToLogical(rightEdge) - 0.5);
 			if (leftBorder > rightBorder) {
 				// A viewport less than one logical slot wide still includes the slots it intersects.
 				leftBorder = Math.floor(leftBorder);

@@ -11,6 +11,9 @@ export const maxSlotWidth = 20;
 /** Relative width of a slot without an explicit width, and of every slot outside the data. */
 export const defaultSlotWidth = 1;
 
+// Covers about 54 ULPs at 10 million slots and amounts to 0.0001 px at 1,000 px per slot.
+export const slotPositionTolerance = 1e-7;
+
 /** Doubling keeps appends amortised O(1). */
 const capacityGrowthFactor = 2;
 
