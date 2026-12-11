@@ -1184,6 +1184,49 @@ describe('TimeScale slot widths', () => {
 		});
 	}
 
+	it('includes a base-index clamp in the kinetic sample with uniform widths', () => {
+		const ts = createTimeScale({ fixLeftEdge: true });
+		ts.setRightOffset(-barCount);
+		ts.startScroll(0 as Coordinate);
+		const kineticBefore = ts.kineticScrollPosition();
+
+		ts.setBaseIndex(ts.baseIndex() - 1 as TimePointIndex);
+		expect(ts.rightOffset()).to.be.greaterThan(kineticBefore);
+		expect(ts.kineticScrollPosition()).to.equal(ts.rightOffset());
+		ts.endScroll();
+	});
+
+	for (const { change, lastWidth, rightOffset, appendedWidth } of [
+		{ change: 'widens the appended bar', lastWidth: defaultSlotWidth, rightOffset: -0.5, appendedWidth: 11 },
+		{ change: 'clears the last custom width', lastWidth: 10, rightOffset: -0.3, appendedWidth: defaultSlotWidth },
+	]) {
+		it(`keeps the kinetic sample when a followed append listener ${change}`, () => {
+			const barSpacing = 10;
+			const model = chartModel({ fixLeftEdge: true, barSpacing });
+			const ts = model.timeScale();
+			const timestamps = range(120);
+			const appendedIndex = timestamps.length as TimePointIndex;
+			const lastIndex = appendedIndex - 1 as TimePointIndex;
+			model.updateTimeScale(lastIndex, points(timestamps), 0);
+			ts.setSlotWidths([{ time: internalTime(lastIndex), width: lastWidth }]);
+			ts.setRightOffset(rightOffset);
+			ts.visibleLogicalRange();
+			const pointer = 0 as Coordinate;
+			ts.startScroll(pointer);
+			const kineticBefore = ts.kineticScrollPosition();
+			const widths = appendedWidth === defaultSlotWidth ? [] : [{ time: internalTime(appendedIndex), width: appendedWidth }];
+			ts.logicalRangeChanged().subscribe(() => ts.setSlotWidths(widths), undefined, true);
+
+			model.updateTimeScale(appendedIndex, points([...timestamps, appendedIndex]), appendedIndex);
+			expect(ts.slotWidth(lastIndex)).to.equal(barSpacing);
+			expect(ts.slotWidth(appendedIndex)).to.equal(barSpacing * appendedWidth);
+			expect(ts.kineticScrollPosition()).to.be.closeTo(kineticBefore, precision);
+			ts.scrollTo(pointer);
+			expect(ts.kineticScrollPosition()).to.be.closeTo(kineticBefore, precision);
+			ts.endScroll();
+		});
+	}
+
 	it('keeps the kinetic sample when an append listener sets the first custom width', (t: TestContext) => {
 		const model = chartModel({ barSpacing: 10 });
 		const ts = model.timeScale();
@@ -1200,6 +1243,25 @@ describe('TimeScale slot widths', () => {
 		model.updateTimeScale(appendedIndex, points([...timestamps, appendedIndex]), appendedIndex);
 		expect(ts.slotLayout()?.width(offscreenIndex)).to.equal(widthBeyondView.width);
 		expect(ts.kineticScrollPosition()).to.equal(kineticBefore);
+		ts.endScroll();
+	});
+
+	it('counts a clamp once when an append listener creates and clears the layout', (t: TestContext) => {
+		const model = modelMock();
+		const ts = createTimeScale({ fixLeftEdge: true }, range(barCount), model);
+		ts.setRightOffset(-barCount);
+		ts.startScroll(0 as Coordinate);
+		const kineticBefore = ts.kineticScrollPosition();
+		const changeWidths = (): void => {
+			ts.setSlotWidths([{ time: internalTime(0), width: minSlotWidth }]);
+			ts.setSlotWidths([]);
+		};
+		t.mock.method(model, 'recalculateAllPanes', changeWidths, { times: 1 });
+
+		ts.shiftRightOffset(1);
+		expect(ts.slotLayout()).to.equal(null);
+		expect(ts.slotRightOffset()).to.be.greaterThan(kineticBefore);
+		expect(ts.kineticScrollPosition()).to.be.closeTo(kineticBefore, precision);
 		ts.endScroll();
 	});
 

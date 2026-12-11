@@ -373,6 +373,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	// null while no slot width differs from the default; every conversion then uses the uniform formulas
 	private _slots: SlotLayout | null = null;
+	private _slotLayoutGeneration: number = 0;
 	private readonly _slotWidthByKey: Map<InternalHorzScaleItemKey, number> = new Map();
 	// The right offset in bars before update() changed the points; null once the base index is set.
 	private _barOffsetBeforeUpdate: number | null = null;
@@ -672,10 +673,9 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 * @returns The shift in default-width slots, for a running animation.
 	 */
 	public shiftRightOffset(delta: number): number {
-		const nextIndex = this.baseIndex() + 1;
 		const slots = this._slots;
-		const slotShift = slots === null ? delta : slots.start(nextIndex) - slots.start(nextIndex - delta);
-		this._compensateRightOffset(slotShift, slots === null);
+		const slotShift = slots?.spanBefore(this.baseIndex() + 1, delta) ?? delta;
+		this._compensateRightOffset(slotShift, slots === null ? this._slotLayoutGeneration : undefined);
 		return slotShift;
 	}
 
@@ -833,6 +833,8 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	public setBaseIndex(baseIndex: TimePointIndex | null): void {
 		this._visibleRangeInvalidated = true;
 		const slotOffsetBefore = this._rightOffset;
+		const compensationBefore = this._appendCompensation;
+		const hadSlots = this._slots !== null;
 		// update() records the bar offset when the points change; a base index can also move over unchanged points
 		const barOffsetBefore = this._barOffsetBeforeUpdate ?? (this._baseIndexOrNull === null ? null : this.rightOffset());
 		this._barOffsetBeforeUpdate = null;
@@ -855,7 +857,9 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		this._correctOffset();
 
 		this._doFixLeftEdge();
-		this._keepKineticSample(slotOffsetBefore);
+		if (this._commonTransitionStartState !== null && (hadSlots || this._slots !== null)) {
+			this._recordOffsetCompensation(slotOffsetBefore, compensationBefore);
+		}
 	}
 
 	/**
@@ -881,7 +885,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		// One clamp follows, because the offset limits depend on the widths of the new last bars.
 		const slotShift = barOffsetBefore < 0
 			? this._slotShiftToBars(barOffsetBefore - delta)
-			: slots.start(baseIndex + 1) - slots.start(baseIndex + 1 - delta);
+			: slots.spanBefore(baseIndex + 1, delta);
 		this._compensateRightOffset(slotShift);
 		this._doFixLeftEdge();
 		return slotShift;
@@ -1225,7 +1229,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		// bar i spans float indices (i - 1, i], so ceil() finds the bar under x
 		const index = this._slots === null
 			? baseIndex + this._rightOffset - deltaFromRight
-			: this._slots.slotToLogical(this._slotAt(this._slots, x)) - 0.5;
+			: this._slots.slotToLogical(this._rightEdgeSlot(this._slots) - deltaFromRight) - 0.5;
 
 		// JavaScript uses very strange rounding
 		// we need rounding to avoid problems with calculation errors
@@ -1303,25 +1307,20 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 * @param barOffsetBefore - The offset in bars under the previous base index, null if there was none.
 	 */
 	private _slotOffsetOnBaseIndex(barOffsetBefore: number | null): number {
-		if (barOffsetBefore === null) {
-			// until now the offset had no slots under it
-			return this._emptyScaleOffsetInBars || this._rightOffset < 0
-				? this._slotOffsetForBars(this._rightOffset)
-				: this._rightOffset;
-		}
-		// A scrolled-back offset keeps its bar count from the new base, as without widths; a gap past the last bar stays.
-		return barOffsetBefore < 0 ? this._slotOffsetForBars(barOffsetBefore) : this._rightOffset;
+		const bars = barOffsetBefore ?? this._rightOffset;
+		// Scrolled-back offsets and an empty scale's explicit bar offset follow the new base in bars.
+		return bars < 0 || (barOffsetBefore === null && this._emptyScaleOffsetInBars)
+			? this._slotOffsetForBars(bars)
+			: this._rightOffset;
 	}
 
-	/**
-	 * With slot widths, keeps the kinetic sample where it was when a layout change moved or clamped the offset,
-	 * so a release does not fling by that amount. The offset is not finite before the first sizing.
-	 */
-	private _keepKineticSample(slotOffsetBefore: number): void {
+	/** The final offset includes nested listener changes and can be non-finite before the first sizing. */
+	private _recordOffsetCompensation(slotOffsetBefore: number, compensationBefore: number, uniformAppendGeneration?: number): void {
 		const applied = slotOffsetBefore - this._rightOffset;
-		// samples are only taken during a drag
-		if (this._slots !== null && this._commonTransitionStartState !== null && Number.isFinite(applied)) {
+		if (uniformAppendGeneration === this._slotLayoutGeneration) {
 			this._appendCompensation += applied;
+		} else if (Number.isFinite(applied)) {
+			this._appendCompensation = compensationBefore + applied;
 		}
 	}
 
@@ -1340,7 +1339,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 * Moves the right offset `slotShift` slots to the left, along with a drag in progress and the kinetic sample.
 	 * A drag and an animation take the requested shift, not the clamped one, so they stay anchored once back in range.
 	 */
-	private _compensateRightOffset(slotShift: number, startedAsUniformAppend: boolean = false): void {
+	private _compensateRightOffset(slotShift: number, uniformAppendGeneration?: number): void {
 		if (this._commonTransitionStartState !== null) {
 			this._commonTransitionStartState.rightOffset -= slotShift;
 		}
@@ -1348,16 +1347,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		const rightOffsetBefore = this._rightOffset;
 		const compensationBefore = this._appendCompensation;
 		this._applySlotRightOffset(rightOffsetBefore - slotShift);
-		if (startedAsUniformAppend && this._slots === null) {
-			this._appendCompensation += rightOffsetBefore - this._rightOffset;
-			return;
-		}
-		// The final offset includes any nested width changes made by listeners.
-		// not finite while the offset awaits its first clamp
-		const applied = rightOffsetBefore - this._rightOffset;
-		if (Number.isFinite(applied)) {
-			this._appendCompensation = compensationBefore + applied;
-		}
+		this._recordOffsetCompensation(rightOffsetBefore, compensationBefore, uniformAppendGeneration);
 	}
 
 	private _storeSlotWidths(widths: readonly InternalSlotWidth[], replaceAll: boolean): void {
@@ -1399,24 +1389,23 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	private _applySlotWidths(updates: ReadonlyMap<InternalHorzScaleItemKey, number>): number | null {
 		const pointBeforeKey = (point: TimeScalePoint, key: InternalHorzScaleItemKey): boolean => this._horzScaleBehavior.key(point.time) < key;
-		let changed = false;
-		let firstChangedIndex = this._points.length;
+		let firstChangedIndex: number | null = null;
 		for (const [key, width] of updates) {
 			if (width === (this._slotWidthByKey.get(key) ?? defaultSlotWidth)) {
 				continue;
 			}
-			changed = true;
+			firstChangedIndex ??= this._points.length;
 			if (width === defaultSlotWidth) {
 				this._slotWidthByKey.delete(key);
 			} else {
 				this._slotWidthByKey.set(key, width);
 			}
-			const index = lowerBound(this._points, key, pointBeforeKey, 0, firstChangedIndex);
+			const index: number = lowerBound(this._points, key, pointBeforeKey, 0, firstChangedIndex);
 			if (index < firstChangedIndex && this._horzScaleBehavior.key(this._points[index].time) === key) {
 				firstChangedIndex = index;
 			}
 		}
-		return changed ? firstChangedIndex : null;
+		return firstChangedIndex;
 	}
 
 	private _slotWidthKey(time: InternalHorzScaleItem): InternalHorzScaleItemKey {
@@ -1434,7 +1423,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		}
 		if (this._slots === null) {
 			this._slots = new SlotLayout();
-			firstChangedIndex = 0;
+			this._slotLayoutGeneration++;
 		} else if (this._points.length < this._slots.count()) {
 			// a removal can report a first changed index after the removed point, so do not trust it
 			firstChangedIndex = 0;
@@ -1590,14 +1579,10 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		}
 
 		const slots = this._slots;
-		if (slots !== null) {
-			const paneSlots = this._width / this._barSpacing;
-			const nextIndex = this.baseIndex() + 1;
-			const lastBarsSlots = slots.start(nextIndex) - slots.start(nextIndex - Math.min(Constants.MinVisibleBarsCount, this._points.length));
-			return paneSlots - Math.min(lastBarsSlots, paneSlots);
-		}
-
-		return (this._width / this._barSpacing) - Math.min(Constants.MinVisibleBarsCount, this._points.length, this._width / this._barSpacing);
+		const paneSlots = this._width / this._barSpacing;
+		const barCount = Math.min(Constants.MinVisibleBarsCount, this._points.length);
+		const lastBarsSlots = slots?.spanBefore(this.baseIndex() + 1, barCount) ?? barCount;
+		return paneSlots - Math.min(lastBarsSlots, paneSlots);
 	}
 
 	private _saveCommonTransitionsStartState(): void {

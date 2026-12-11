@@ -107,6 +107,11 @@ export class SlotLayout {
 		return this.start(index) + this.width(index) / 2;
 	}
 
+	/** Total width of the preceding `barCount` slots, ending at the left edge of `index`. */
+	public spanBefore(index: number, barCount: number): number {
+		return this.start(index) - this.start(index - barCount);
+	}
+
 	public logicalToSlot(logical: number): number {
 		const index = Math.floor(logical + 0.5);
 		return this.start(index) + (logical - index + 0.5) * this.width(index);
@@ -143,8 +148,7 @@ export class SlotLayout {
 		}
 		const capacity = Math.max(count, this._widths.length * capacityGrowthFactor);
 		const widths = new Float64Array(capacity);
-		// keep every old width: update() still reads the ones it is about to rewrite
-		widths.set(this._widths.subarray(0, this._count));
+		widths.set(this._widths);
 		const starts = new Float64Array(capacity + 1);
 		starts.set(this._starts.subarray(0, keep + 1));
 		this._widths = widths;
