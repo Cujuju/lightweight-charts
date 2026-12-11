@@ -383,8 +383,8 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	private readonly _slotWidthByKey: Map<InternalHorzScaleItemKey, number> = new Map();
 	// The right offset in bars before update() changed the points; null once the base index is set.
 	private _barOffsetBeforeUpdate: number | null = null;
-	// Without a base index, bar offsets need conversion on load. Pixel offsets already use slots, regardless of sign.
-	private _emptyScaleOffsetInBars: boolean = true;
+	// The source determines which offsets can be remapped through a new layout. Pixel margins stay in slots.
+	private _offsetFromBars: boolean = true;
 
 	private readonly _horzScaleBehavior: IHorzScaleBehavior<HorzScaleItem>;
 
@@ -648,19 +648,19 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	/** Sets the right offset in bars. */
 	public setRightOffset(offset: number): void {
-		this._emptyScaleOffsetInBars = true;
+		this._offsetFromBars = true;
 		this._applySlotRightOffset(this._slotOffsetForBars(offset));
 	}
 
-	/** Sets the right offset in default-width slots, the unit kinetic scrolling and pixel offsets use. */
+	/** Applies a pixel margin expressed in default-width slots. */
 	public setSlotRightOffset(slotOffset: number): void {
-		this._emptyScaleOffsetInBars = false;
+		this._offsetFromBars = false;
 		this._applySlotRightOffset(slotOffset);
 	}
 
-	/** A scrolled-back frame counts bars once it moves away from the initial pixel offset. */
+	/** A stationary first frame preserves the initial pixel margin. */
 	public setAnimatedRightOffset(position: number): void {
-		this._emptyScaleOffsetInBars ||= position < 0 && position !== this._rightOffset;
+		this._offsetFromBars ||= position !== this._rightOffset;
 		this._applySlotRightOffset(position);
 	}
 
@@ -841,16 +841,10 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		const slotOffsetBefore = this._rightOffset;
 		const compensationBefore = this._appendCompensation;
 		const hadSlots = this._slots !== null;
-		// update() records the bar offset when the points change; a base index can also move over unchanged points
-		const barOffsetBefore = this._barOffsetBeforeUpdate ?? (this._baseIndexOrNull === null ? null : this.rightOffset());
+		const bars = this._barsToKeep(baseIndex === null);
 		this._barOffsetBeforeUpdate = null;
-		if (barOffsetBefore !== null) {
-			// With an existing base, only a scrolled-back view keeps its bar count across a base change.
-			this._emptyScaleOffsetInBars = barOffsetBefore < 0;
-		}
 		this._baseIndexOrNull = baseIndex;
-		if (this._emptyScaleOffsetInBars && (baseIndex === null || hadSlots)) {
-			const bars = barOffsetBefore ?? this._rightOffset;
+		if (hadSlots && bars !== null) {
 			this._rightOffset = baseIndex === null ? bars : this._slotOffsetForBars(bars);
 		}
 		this._shiftTransitions(slotOffsetBefore - this._rightOffset);
@@ -878,15 +872,14 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			return this.shiftRightOffset(delta);
 		}
 
-		const barOffsetBefore = this._barOffsetBeforeUpdate ?? this.rightOffset();
+		const barOffsetBefore = this._barsToKeep();
 		this._barOffsetBeforeUpdate = null;
 		this._visibleRangeInvalidated = true;
 		this._baseIndexOrNull = baseIndex;
 		this._refreshSlotBarSpacing();
-		// A scrolled-back view keeps the logical index at the pane's right edge, as without widths.
-		// With the gap past the last bar in view, the edge stays where it is: shift by the slots of the `delta` new last bars.
+		// A scrolled-back view keeps its logical index. A pixel margin or visible gap shifts by the width of the new bars.
 		// One clamp follows, because the offset limits depend on the widths of the new last bars.
-		const slotShift = barOffsetBefore < 0
+		const slotShift = barOffsetBefore !== null
 			? this._slotShiftToBars(barOffsetBefore - delta)
 			: slots.spanBefore(baseIndex + 1, delta);
 		this._compensateRightOffset(slotShift);
@@ -920,6 +913,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			if (this._slots === null) {
 				this.setRightOffset(this.rightOffset() + (floatIndexAtZoomPoint - this._coordinateToFloatIndex(zoomPoint)));
 			} else {
+				this._offsetFromBars = true;
 				this._applySlotRightOffset(this._rightOffset + this._slots.logicalToSlot(logicalAnchor) - this._slotAt(this._slots, zoomPoint));
 			}
 		}
@@ -987,7 +981,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 		const shiftInLogical = (this._scrollStartPoint - x) / this.barSpacing();
 		this._rightOffset = ensureNotNull(this._commonTransitionStartState).rightOffset + shiftInLogical;
-		this._emptyScaleOffsetInBars = this._rightOffset < 0;
+		this._offsetFromBars = true;
 		this._visibleRangeInvalidated = true;
 
 		// do not allow scroll out of visible bars
@@ -1038,7 +1032,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 				lastProgress = animationProgress;
 				if (finishAnimation) {
 					// the frame that applies the target leaves an offset given in bars
-					this._emptyScaleOffsetInBars = true;
+					this._offsetFromBars = true;
 				}
 				return finishAnimation ? target : source + (target - source) * animationProgress;
 			},
@@ -1065,7 +1059,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		}
 		// settling the range notifies listeners, and a listener may have cleared the widths
 		if (this._slots !== null) {
-			if (this._baseIndexOrNull !== null) {
+			if (this._baseIndexOrNull !== null && this._offsetFromBars) {
 				this._barOffsetBeforeUpdate ??= this.rightOffset();
 			}
 			this._points = newPoints;
@@ -1108,17 +1102,11 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			: slots.logicalToSlot(range.right() + 0.5) - slots.logicalToSlot(range.left() - 0.5);
 		const pixelOffset = (applyDefaultOffset && this._options.rightOffsetPixels) || 0;
 		this._setBarSpacing((this._width - pixelOffset) / length);
-		this._rightOffset = this._slotOffsetForBars(range.right() - this.baseIndex());
-		if (applyDefaultOffset) {
-			this._rightOffset = pixelOffset
-				? pixelOffset / this.barSpacing()
-				: this._slotOffsetForBars(this._options.rightOffset);
+		if (pixelOffset) {
+			this.setSlotRightOffset(pixelOffset / this.barSpacing());
+		} else {
+			this.setRightOffset(applyDefaultOffset ? this._options.rightOffset : range.right() - this.baseIndex());
 		}
-		this._emptyScaleOffsetInBars = pixelOffset === 0;
-		this._correctOffset();
-		this._visibleRangeInvalidated = true;
-		this._model.recalculateAllPanes();
-		this._model.lightUpdate();
 	}
 
 	public fitContent(): void {
@@ -1268,6 +1256,17 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		return this._width - 1 - (rightEdgeSlot - slot) * this._barSpacing as Coordinate;
 	}
 
+	/** Clearing and loading preserve bar offsets. Between populated layouts only a scrolled-back view keeps its bar count. */
+	private _barsToKeep(clearing: boolean = false): number | null {
+		if (!this._offsetFromBars) {
+			return null;
+		}
+		if (this._baseIndexOrNull === null) {
+			return this._rightOffset;
+		}
+		return clearing || this._rightOffset < 0 ? this._barOffsetBeforeUpdate ?? this.rightOffset() : null;
+	}
+
 	/** Converts a right offset in bars to default-width slots. */
 	private _slotOffsetForBars(bars: number): number {
 		const slots = this._slots;
@@ -1360,9 +1359,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			return;
 		}
 
-		// With the last bar's right edge in view the gap to it is kept, as when following new bars.
-		// Otherwise the bars at the pane's right edge stay where they are.
-		const barsToKeep = this._rightOffset < 0 ? this.rightOffset() : null;
+		const barsToKeep = this._barsToKeep();
 		this._syncSlotLayout(firstChangedIndex);
 		this._visibleRangeInvalidated = true;
 		this._resetTimeMarksCache();

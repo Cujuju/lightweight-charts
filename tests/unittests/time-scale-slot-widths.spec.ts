@@ -898,6 +898,74 @@ describe('TimeScale slot widths', () => {
 		});
 	}
 
+	function chartWithPixelMargin(rightOffsetPixels: number, wideBar: number): ChartModel<Time> {
+		const model = chartModel({ barSpacing: 10, rightOffsetPixels });
+		const ts = model.timeScale();
+		ts.restoreDefault();
+		ts.setSlotWidths([{ time: internalTime(wideBar), width: 5 }]);
+		model.updateTimeScale(barCount - 1 as TimePointIndex, points(range(barCount)), 0);
+		expect(marginAtBase(ts)).to.equal(rightOffsetPixels);
+		return model;
+	}
+
+	for (const rightOffsetPixels of [-20, 20]) {
+		it(`keeps a ${rightOffsetPixels} px margin across a clear and reload with a wider last bar`, () => {
+			const wideBar = barCount as TimePointIndex;
+			const model = chartWithPixelMargin(rightOffsetPixels, wideBar);
+			model.updateTimeScale(null, [], 0);
+			model.updateTimeScale(wideBar, points(range(barCount + 1)), 0);
+			const ts = model.timeScale();
+			expect(marginAtBase(ts)).to.equal(rightOffsetPixels);
+
+			ts.setAnimatedRightOffset(ts.slotRightOffset());
+			ts.setSlotWidths([]);
+			expect(marginAtBase(ts)).to.equal(rightOffsetPixels);
+		});
+	}
+
+	it('keeps a negative pixel margin when following a narrower appended bar', () => {
+		const rightOffsetPixels = -20;
+		const model = chartWithPixelMargin(rightOffsetPixels, barCount - 1);
+		model.updateTimeScale(barCount as TimePointIndex, points(range(barCount + 1)), barCount);
+		expect(marginAtBase(model.timeScale())).to.equal(rightOffsetPixels);
+	});
+
+	it('keeps the bar count on clear after a scroll replaces a pixel margin', () => {
+		const actions: Record<string, (ts: TimeScale<Time>) => void> = {
+			samePosition: (ts: TimeScale<Time>) => ts.setRightOffset(ts.rightOffset()),
+			animation: (ts: TimeScale<Time>) => ts.setAnimatedRightOffset(ts.slotRightOffset() - 1),
+			drag: (ts: TimeScale<Time>) => {
+				ts.startScroll(0 as Coordinate);
+				ts.scrollTo(ts.barSpacing() as Coordinate);
+				ts.endScroll();
+			},
+			range: (ts: TimeScale<Time>) => ts.setLogicalRange({ from: 0 as Logical, to: barCount - 2 as Logical }),
+			zoom: (ts: TimeScale<Time>) => ts.zoom(paneWidth / 2 as Coordinate, 1),
+		};
+		for (const [name, move] of Object.entries(actions)) {
+			const model = chartWithPixelMargin(-20, barCount - 1);
+			const ts = model.timeScale();
+			move(ts);
+			const bars = ts.rightOffset();
+			expect(bars, name).to.be.lessThan(0);
+			model.updateTimeScale(null, [], 0);
+			expect(ts.rightOffset(), name).to.be.closeTo(bars, precision);
+		}
+	});
+
+	it('keeps a bar offset over wide whitespace across a clear and reload', () => {
+		const rightOffset = 1;
+		const model = chartModel({ rightOffset });
+		const ts = model.timeScale();
+		const last = barCount - 1 as TimePointIndex;
+		const data = points(range(barCount + 1));
+		ts.setSlotWidths([{ time: internalTime(barCount), width: 4 }]);
+		model.updateTimeScale(last, data, 0);
+		model.updateTimeScale(null, [], 0);
+		model.updateTimeScale(last, data, 0);
+		expect(ts.rightOffset()).to.equal(rightOffset);
+	});
+
 	it('counts a negative animation frame in bars after scrolling away from a pixel margin', () => {
 		const model = chartModel({ barSpacing: 10, rightOffsetPixels: 20 });
 		const ts = model.timeScale();
