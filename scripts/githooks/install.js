@@ -37,27 +37,37 @@ function isInside(child, parent) {
 }
 
 /**
- * Hooks folder inside this package's own git dir, or null when the package is not
- * the top of a work tree (a plain copy nested in another repo, or no git at all).
+ * Hooks folder inside this package's own git dir, or null when there is none: the
+ * package is not the top of a work tree (a plain copy nested in another repo, or no
+ * git at all), or every candidate resolves outside the git dir.
  * Asks git, so linked worktrees and core.hooksPath resolve correctly. A core.hooksPath
  * outside the git dir (e.g. a user-wide folder) is shared with other repos, so it is
  * never written; the hook goes to `<git-common-dir>/hooks` instead.
  */
 function getHooksDir() {
+	let commonDir;
+	let configuredDir;
 	try {
 		if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== packageRoot) {
-			return null;
+			throw new Error('package root is not the work tree top');
 		}
-		const commonDir = fs.realpathSync(path.resolve(packageRoot, git('rev-parse', '--git-common-dir')));
-		const configuredDir = canonicalPath(path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks')));
-		if (isInside(configuredDir, commonDir)) {
-			return configuredDir;
-		}
-		console.log(`${magentaColor}core.hooksPath ${configuredDir} is outside this repository; not writing there${noColor}`);
-		return path.join(commonDir, 'hooks');
+		commonDir = fs.realpathSync(path.resolve(packageRoot, git('rev-parse', '--git-common-dir')));
+		configuredDir = canonicalPath(path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks')));
 	} catch (e) {
+		console.error(`${redColor}Not the top of a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
 		return null;
 	}
+	if (isInside(configuredDir, commonDir)) {
+		return configuredDir;
+	}
+	console.log(`${magentaColor}core.hooksPath ${configuredDir} is outside this repository; not writing there${noColor}`);
+	// Canonical, so a .git/hooks link to a shared folder is caught too.
+	const fallbackDir = canonicalPath(path.join(commonDir, 'hooks'));
+	if (isInside(fallbackDir, commonDir)) {
+		return fallbackDir;
+	}
+	console.error(`${redColor}${path.join(commonDir, 'hooks')} resolves outside this repository. Skip installing git-hooks${noColor}`);
+	return null;
 }
 
 function getHookScript(pathToFolder) {
@@ -77,7 +87,6 @@ fi`;
 function main() {
 	const hooksDir = getHooksDir();
 	if (hooksDir === null) {
-		console.error(`${redColor}Not the top of a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
 		return;
 	}
 

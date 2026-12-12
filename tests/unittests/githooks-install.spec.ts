@@ -39,6 +39,10 @@ describe('githooks installer', () => {
 		const globalConfig = path.join(tempRoot, 'gitconfig');
 		fs.writeFileSync(globalConfig, '');
 		env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' };
+		// Drop repo-locating vars (e.g. GIT_INDEX_FILE when run from a git hook) so the fixture stays isolated.
+		for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' }).split('\n').filter(Boolean)) {
+			delete env[name];
+		}
 		fs.mkdirSync(repoDir);
 		git(repoDir, 'init', '-q');
 		commitInstaller();
@@ -68,6 +72,16 @@ describe('githooks installer', () => {
 		runInstaller(worktreeDir);
 		expect(fs.readFileSync(path.join(sharedHooksDir, 'pre-commit'), 'utf-8')).to.equal('shared');
 		expect(fs.existsSync(path.join(repoDir, '.git', 'hooks', 'pre-commit'))).to.equal(true);
+	});
+
+	it('skips installing when .git/hooks links to a global core.hooksPath', () => {
+		git(repoDir, 'config', '--global', 'core.hooksPath', sharedHooksDir);
+		const repoHooksDir = path.join(repoDir, '.git', 'hooks');
+		fs.rmSync(repoHooksDir, { recursive: true, force: true });
+		fs.symlinkSync(sharedHooksDir, repoHooksDir, 'junction');
+		runInstaller(repoDir);
+		expect(fs.readFileSync(path.join(sharedHooksDir, 'pre-commit'), 'utf-8')).to.equal('shared');
+		expect(fs.readdirSync(sharedHooksDir)).to.deep.equal(['pre-commit']);
 	});
 
 	it('honours a core.hooksPath inside the git dir', () => {
