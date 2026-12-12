@@ -866,13 +866,15 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 */
 	public advanceBaseIndex(baseIndex: TimePointIndex, delta: number): number {
 		const slots = this._slots;
+		const barOffsetBefore = this._barsToKeep();
+		// The compensated offset holds a scrolled-back view, not a pixel margin, as master's setRightOffset recorded it.
+		this._offsetFromBars = true;
 		if (slots === null) {
 			// apply the new base index first so that the shifted offset is clamped against it
 			this.setBaseIndex(baseIndex);
 			return this.shiftRightOffset(delta);
 		}
 
-		const barOffsetBefore = this._barsToKeep();
 		this._barOffsetBeforeUpdate = null;
 		this._visibleRangeInvalidated = true;
 		this._baseIndexOrNull = baseIndex;

@@ -759,6 +759,29 @@ describe('TimeScale slot widths', () => {
 		expect(ts.kineticScrollPosition()).to.be.closeTo(kineticBefore, precision);
 	});
 
+	for (const widthArrives of ['before', 'after']) {
+		it(`keeps an unfollowed view behind a negative pixel margin when the appended width arrives ${widthArrives} the bar`, () => {
+			const model = chartModel({ barSpacing: 10, rightOffsetPixels: -20 });
+			const ts = model.timeScale();
+			model.updateTimeScale(barCount - 1 as TimePointIndex, points(range(barCount)), 0);
+			ts.setSlotWidths([{ time: internalTime(barCount / 2), width: 2 }]);
+			ts.restoreDefault();
+			const before = coordinates(ts, barCount);
+			const widen = () => ts.updateSlotWidths([{ time: internalTime(barCount), width: 5 }]);
+
+			if (widthArrives === 'before') {
+				widen();
+			}
+			model.updateTimeScale(barCount as TimePointIndex, points(range(barCount + 1)), barCount);
+			if (widthArrives === 'after') {
+				widen();
+			}
+			coordinates(ts, barCount).forEach((x: number, i: number) => expect(x).to.be.closeTo(before[i], precision));
+			model.updateTimeScale(barCount + 1 as TimePointIndex, points(range(barCount + 2)), barCount + 1);
+			coordinates(ts, barCount).forEach((x: number, i: number) => expect(x).to.be.closeTo(before[i], precision));
+		});
+	}
+
 	it('keeps the view in place when a wide appended bar is not followed and the offset is in bars', () => {
 		const options = chartOptionsDefaults<Time>();
 		options.timeScale = { ...options.timeScale, rightOffset: 20, shiftVisibleRangeOnNewBar: false };
