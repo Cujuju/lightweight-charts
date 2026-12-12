@@ -22,17 +22,39 @@ function git(...args) {
 	return execFileSync('git', args, { cwd: packageRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
+// Canonical path of a folder that may not exist yet: resolves its parent instead.
+function canonicalPath(p) {
+	if (fs.existsSync(p)) {
+		return fs.realpathSync(p);
+	}
+	const parent = path.dirname(p);
+	return parent === p ? p : path.join(canonicalPath(parent), path.basename(p));
+}
+
+function isInside(child, parent) {
+	const relative = path.relative(parent, child);
+	return relative === '' || (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative));
+}
+
 /**
- * Hooks folder of this package's own repository, or null when the package is not
+ * Hooks folder inside this package's own git dir, or null when the package is not
  * the top of a work tree (a plain copy nested in another repo, or no git at all).
- * Asks git, so linked worktrees and core.hooksPath resolve correctly.
+ * Asks git, so linked worktrees and core.hooksPath resolve correctly. A core.hooksPath
+ * outside the git dir (e.g. a user-wide folder) is shared with other repos, so it is
+ * never written; the hook goes to `<git-common-dir>/hooks` instead.
  */
 function getHooksDir() {
 	try {
 		if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== packageRoot) {
 			return null;
 		}
-		return path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks'));
+		const commonDir = fs.realpathSync(path.resolve(packageRoot, git('rev-parse', '--git-common-dir')));
+		const configuredDir = canonicalPath(path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks')));
+		if (isInside(configuredDir, commonDir)) {
+			return configuredDir;
+		}
+		console.log(`${magentaColor}core.hooksPath ${configuredDir} is outside this repository; not writing there${noColor}`);
+		return path.join(commonDir, 'hooks');
 	} catch (e) {
 		return null;
 	}
