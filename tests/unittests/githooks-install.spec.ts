@@ -94,6 +94,11 @@ describe('githooks installer', () => {
 		expect(fs.existsSync(path.join(repoDir, '.git', 'hooks', 'pre-commit'))).to.equal(true);
 	});
 
+	it('honours a core.hooksPath set through GIT_CONFIG_* env overrides', () => {
+		runInstaller(repoDir, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '.git/custom-hooks' });
+		expect(fs.existsSync(path.join(repoDir, '.git', 'custom-hooks', 'pre-commit'))).to.equal(true);
+	});
+
 	it('honours a core.hooksPath inside the git dir', () => {
 		git(repoDir, 'config', 'core.hooksPath', '.git/custom-hooks');
 		runInstaller(repoDir);

@@ -19,10 +19,13 @@ function fixPath(p) {
 const packageRoot = fs.realpathSync(path.join(__dirname, '..', '..'));
 
 // process.env minus repo-locating vars (GIT_DIR etc. inherited from an outer git hook),
-// so git describes this package's own repository. Names compared case-insensitively for Windows.
+// so git describes this package's own repository. GIT_CONFIG* overrides are kept.
+// Names compared case-insensitively for Windows.
 function ownRepoEnv() {
-	const localVars = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' }).split('\n').filter(Boolean));
-	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !localVars.has(name.toUpperCase())));
+	const repoLocatingVars = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' })
+		.split('\n')
+		.filter(name => name !== '' && !name.startsWith('GIT_CONFIG')));
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !repoLocatingVars.has(name.toUpperCase())));
 }
 
 let gitEnv = null;
@@ -113,14 +116,17 @@ function main() {
 		const hookEntry = fixPath(path.join(hooksDir, hookName));
 
 		try {
-			// try to unlink first: avoid writing thru a symlink
+			// unlink first: avoid writing thru a symlink
 			fs.unlinkSync(hookEntry);
 		} catch (e) {
-			// do nothing
+			if (e.code !== 'ENOENT') {
+				throw e;
+			}
 		}
 
 		const relativePath = fixPath(path.join(targetDir, hookName));
-		fs.writeFileSync(hookEntry, getHookScript(relativePath), { encoding: 'utf-8' });
+		// 'wx' fails if the entry reappeared, so the write never follows a link.
+		fs.writeFileSync(hookEntry, getHookScript(relativePath), { encoding: 'utf-8', flag: 'wx' });
 
 		fs.chmodSync(hookEntry, '0755');
 	}
