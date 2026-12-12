@@ -85,6 +85,29 @@ function getHooksDir() {
 	return null;
 }
 
+// Windows fails a rename with these while another process replaces the same target;
+// it clears once that rename lands (milliseconds), so a short bounded retry suffices.
+const transientRenameErrors = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const renameRetryBudgetMs = 1000;
+const renameRetryStepMs = 10;
+
+/* global Atomics, SharedArrayBuffer */
+
+function renameReplacing(from, to) {
+	const deadline = Date.now() + renameRetryBudgetMs;
+	for (;;) {
+		try {
+			fs.renameSync(from, to);
+			return;
+		} catch (e) {
+			if (!transientRenameErrors.has(e.code) || Date.now() >= deadline) {
+				throw e;
+			}
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryStepMs);
+		}
+	}
+}
+
 function getHookScript(pathToFolder) {
 	return `\
 #!/bin/bash
@@ -115,20 +138,18 @@ function main() {
 	for (const hookName of ['pre-commit']) {
 		const hookEntry = fixPath(path.join(hooksDir, hookName));
 
-		try {
-			// unlink first: avoid writing thru a symlink
-			fs.unlinkSync(hookEntry);
-		} catch (e) {
-			if (e.code !== 'ENOENT') {
-				throw e;
-			}
-		}
-
 		const relativePath = fixPath(path.join(targetDir, hookName));
-		// 'wx' fails if the entry reappeared, so the write never follows a link.
-		fs.writeFileSync(hookEntry, getHookScript(relativePath), { encoding: 'utf-8', flag: 'wx' });
-
-		fs.chmodSync(hookEntry, '0755');
+		// Write a per-process temp file, then rename: rename replaces a link instead of
+		// writing through it, and concurrent installs never see a half-written hook.
+		const tempEntry = `${hookEntry}.${process.pid}.tmp`;
+		fs.writeFileSync(tempEntry, getHookScript(relativePath), { encoding: 'utf-8', flag: 'wx' });
+		try {
+			fs.chmodSync(tempEntry, '0755');
+			renameReplacing(tempEntry, hookEntry);
+		} catch (e) {
+			fs.rmSync(tempEntry, { force: true });
+			throw e;
+		}
 	}
 
 	console.log(`${magentaColor}Installed to ${hooksDir}${noColor}`);
