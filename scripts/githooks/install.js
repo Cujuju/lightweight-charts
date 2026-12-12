@@ -18,23 +18,93 @@ function fixPath(p) {
 
 const packageRoot = fs.realpathSync(path.join(__dirname, '..', '..'));
 
+// process.env minus repo-locating vars (GIT_DIR etc. inherited from an outer git hook),
+// so git describes this package's own repository. GIT_CONFIG* overrides are kept.
+// Names compared case-insensitively for Windows.
+function ownRepoEnv() {
+	const repoLocatingVars = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' })
+		.split('\n')
+		.filter(name => name !== '' && !name.startsWith('GIT_CONFIG')));
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !repoLocatingVars.has(name.toUpperCase())));
+}
+
+let gitEnv = null;
+
 function git(...args) {
-	return execFileSync('git', args, { cwd: packageRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+	if (gitEnv === null) {
+		gitEnv = ownRepoEnv();
+	}
+	return execFileSync('git', args, { cwd: packageRoot, env: gitEnv, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+}
+
+// Canonical path of a folder that may not exist yet: resolves its parent instead.
+function canonicalPath(p) {
+	if (fs.existsSync(p)) {
+		return fs.realpathSync(p);
+	}
+	const parent = path.dirname(p);
+	return parent === p ? p : path.join(canonicalPath(parent), path.basename(p));
+}
+
+function isInside(child, parent) {
+	const relative = path.relative(parent, child);
+	return relative === '' || (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative));
 }
 
 /**
- * Hooks folder of this package's own repository, or null when the package is not
- * the top of a work tree (a plain copy nested in another repo, or no git at all).
- * Asks git, so linked worktrees and core.hooksPath resolve correctly.
+ * Hooks folder inside this package's own git dir, or null when there is none: the
+ * package is not the top of a work tree (a plain copy nested in another repo, or no
+ * git at all), or every candidate resolves outside the git dir.
+ * Asks git, so linked worktrees and core.hooksPath resolve correctly. A core.hooksPath
+ * outside the git dir (e.g. a user-wide folder) is shared with other repos, so it is
+ * never written; the hook goes to `<git-common-dir>/hooks` instead.
  */
 function getHooksDir() {
+	let commonDir;
+	let configuredDir;
 	try {
 		if (fs.realpathSync(git('rev-parse', '--show-toplevel')) !== packageRoot) {
-			return null;
+			throw new Error('package root is not the work tree top');
 		}
-		return path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks'));
+		commonDir = fs.realpathSync(path.resolve(packageRoot, git('rev-parse', '--git-common-dir')));
+		configuredDir = canonicalPath(path.resolve(packageRoot, git('rev-parse', '--git-path', 'hooks')));
 	} catch (e) {
+		console.error(`${redColor}Not the top of a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
 		return null;
+	}
+	if (isInside(configuredDir, commonDir)) {
+		return configuredDir;
+	}
+	console.log(`${magentaColor}core.hooksPath ${configuredDir} is outside this repository; not writing there${noColor}`);
+	// Canonical, so a .git/hooks link to a shared folder is caught too.
+	const fallbackDir = canonicalPath(path.join(commonDir, 'hooks'));
+	if (isInside(fallbackDir, commonDir)) {
+		return fallbackDir;
+	}
+	console.error(`${redColor}${path.join(commonDir, 'hooks')} resolves outside this repository. Skip installing git-hooks${noColor}`);
+	return null;
+}
+
+// Windows fails a rename with these while another process replaces the same target;
+// it clears once that rename lands (milliseconds), so a short bounded retry suffices.
+const transientRenameErrors = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const renameRetryBudgetMs = 1000;
+const renameRetryStepMs = 10;
+
+/* global Atomics, SharedArrayBuffer */
+
+function renameReplacing(from, to) {
+	const deadline = Date.now() + renameRetryBudgetMs;
+	for (;;) {
+		try {
+			fs.renameSync(from, to);
+			return;
+		} catch (e) {
+			if (!transientRenameErrors.has(e.code) || Date.now() >= deadline) {
+				throw e;
+			}
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryStepMs);
+		}
 	}
 }
 
@@ -55,7 +125,6 @@ fi`;
 function main() {
 	const hooksDir = getHooksDir();
 	if (hooksDir === null) {
-		console.error(`${redColor}Not the top of a git repo. Did you use git to clone the repo? Skip installing git-hooks${noColor}`);
 		return;
 	}
 
@@ -69,17 +138,18 @@ function main() {
 	for (const hookName of ['pre-commit']) {
 		const hookEntry = fixPath(path.join(hooksDir, hookName));
 
-		try {
-			// try to unlink first: avoid writing thru a symlink
-			fs.unlinkSync(hookEntry);
-		} catch (e) {
-			// do nothing
-		}
-
 		const relativePath = fixPath(path.join(targetDir, hookName));
-		fs.writeFileSync(hookEntry, getHookScript(relativePath), { encoding: 'utf-8' });
-
-		fs.chmodSync(hookEntry, '0755');
+		// Write a per-process temp file, then rename: rename replaces a link instead of
+		// writing through it, and concurrent installs never see a half-written hook.
+		const tempEntry = `${hookEntry}.${process.pid}.tmp`;
+		fs.writeFileSync(tempEntry, getHookScript(relativePath), { encoding: 'utf-8', flag: 'wx' });
+		try {
+			fs.chmodSync(tempEntry, '0755');
+			renameReplacing(tempEntry, hookEntry);
+		} catch (e) {
+			fs.rmSync(tempEntry, { force: true });
+			throw e;
+		}
 	}
 
 	console.log(`${magentaColor}Installed to ${hooksDir}${noColor}`);
