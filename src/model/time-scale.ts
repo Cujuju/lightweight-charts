@@ -738,7 +738,11 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 
 	/** The right offset in bars. */
 	public rightOffset(): number {
-		return this._barsForSlotOffset(this._rightOffset);
+		const slots = this._slots;
+		if (slots === null || !Number.isFinite(this._rightOffset)) {
+			return this._rightOffset;
+		}
+		return slots.slotToLogical(this._rightEdgeSlot(slots)) - 0.5 - this.baseIndex();
 	}
 
 	// eslint-disable-next-line complexity
@@ -1066,21 +1070,20 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			this._updateVisibleRange();
 		}
 		// settling the range notifies listeners, and a listener may have cleared the widths
-		if (this._slots !== null) {
-			if (this._baseIndexOrNull !== null && this._offsetFromBars) {
-				this._barOffsetBeforeUpdate ??= this.rightOffset();
-			}
-			this._points = newPoints;
-			this._tickMarks.setTimeScalePoints(newPoints, firstChangedPointIndex);
-			this._syncSlotLayout(firstChangedPointIndex);
-			return;
+		const slots = this._slots;
+		if (slots === null) {
+			this._visibleRangeInvalidated = true;
+		} else if (this._baseIndexOrNull !== null && this._offsetFromBars) {
+			this._barOffsetBeforeUpdate ??= this.rightOffset();
 		}
-
-		this._visibleRangeInvalidated = true;
 
 		this._points = newPoints;
 		this._tickMarks.setTimeScalePoints(newPoints, firstChangedPointIndex);
-		this._correctOffset();
+		if (slots === null) {
+			this._correctOffset();
+		} else {
+			this._syncSlotLayout(firstChangedPointIndex);
+		}
 	}
 
 	public visibleBarsChanged(): ISubscription {
@@ -1302,16 +1305,6 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		return Number.isFinite(slotShift) ? slotShift : 0;
 	}
 
-	/** Converts a right offset in default-width slots to bars. */
-	private _barsForSlotOffset(slotOffset: number): number {
-		const slots = this._slots;
-		if (slots === null || !Number.isFinite(slotOffset)) {
-			return slotOffset;
-		}
-		const baseIndex = this.baseIndex();
-		return slots.slotToLogical(slots.start(baseIndex + 1) + slotOffset) - 0.5 - baseIndex;
-	}
-
 	/** The final offset includes nested listener changes and can be non-finite before the first sizing. */
 	private _recordOffsetCompensation(slotOffsetBefore: number, compensationBefore: number, uniformAppendGeneration?: number): void {
 		const applied = slotOffsetBefore - this._rightOffset;
@@ -1352,7 +1345,11 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		// validate everything first so a bad entry leaves the stored widths untouched
 		const updates = new Map<InternalHorzScaleItemKey, number>();
 		for (const { time, width } of widths) {
-			updates.set(this._slotWidthKey(time), normalizeSlotWidth(width));
+			const key = this._horzScaleBehavior.key(time);
+			if (!Number.isFinite(key)) {
+				throw new RangeError('slot width time must be a valid time');
+			}
+			updates.set(key, normalizeSlotWidth(width));
 		}
 		if (replaceAll) {
 			for (const key of this._slotWidthByKey.keys()) {
@@ -1402,14 +1399,6 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 			}
 		}
 		return firstChangedIndex;
-	}
-
-	private _slotWidthKey(time: InternalHorzScaleItem): InternalHorzScaleItemKey {
-		const key = this._horzScaleBehavior.key(time);
-		if (!Number.isFinite(key)) {
-			throw new RangeError('slot width time must be a valid time');
-		}
-		return key;
 	}
 
 	private _syncSlotLayout(firstChangedIndex: number): void {
@@ -1555,20 +1544,14 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		}
 
 		const slots = this._slots;
-		if (slots !== null) {
-			// the uniform formula below, with bar counts replaced by the slots those bars occupy
-			const paneSlots = this._width / this._barSpacing;
-			const slotsEstimation = this._options.fixLeftEdge
-				? paneSlots
-				: Math.min(slots.start(Math.min(Constants.MinVisibleBarsCount, this._points.length)), paneSlots);
-			return slotsEstimation - slots.start(baseIndex + 1);
-		}
-
-		const barsEstimation = this._options.fixLeftEdge
-			? this._width / this._barSpacing
-			: Math.min(Constants.MinVisibleBarsCount, this._points.length, this._width / this._barSpacing);
-
-		return firstIndex - baseIndex - 1 + barsEstimation;
+		const paneSlots = this._width / this._barSpacing;
+		const barCount = Math.min(Constants.MinVisibleBarsCount, this._points.length);
+		const visibleSlots = this._options.fixLeftEdge
+			? paneSlots
+			: Math.min(slots?.start(barCount) ?? barCount, paneSlots);
+		return slots === null
+			? firstIndex - baseIndex - 1 + visibleSlots
+			: visibleSlots - slots.start(baseIndex + 1);
 	}
 
 	private _maxRightOffset(): number {
