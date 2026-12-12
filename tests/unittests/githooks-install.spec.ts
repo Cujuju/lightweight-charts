@@ -19,8 +19,8 @@ describe('githooks installer', () => {
 	const git = (cwd: string, ...args: string[]): string =>
 		execFileSync('git', args, { cwd, env, encoding: 'utf-8' }).trim();
 
-	function runInstaller(checkoutDir: string): void {
-		execFileSync(process.execPath, [path.join(checkoutDir, installerRelativePath)], { cwd: checkoutDir, env, stdio: 'ignore' });
+	function runInstaller(checkoutDir: string, extraEnv: NodeJS.ProcessEnv = {}): void {
+		execFileSync(process.execPath, [path.join(checkoutDir, installerRelativePath)], { cwd: checkoutDir, env: { ...env, ...extraEnv }, stdio: 'ignore' });
 	}
 
 	function commitInstaller(): void {
@@ -38,11 +38,11 @@ describe('githooks installer', () => {
 		fs.writeFileSync(path.join(sharedHooksDir, 'pre-commit'), 'shared');
 		const globalConfig = path.join(tempRoot, 'gitconfig');
 		fs.writeFileSync(globalConfig, '');
-		env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' };
 		// Drop repo-locating vars (e.g. GIT_INDEX_FILE when run from a git hook) so the fixture stays isolated.
-		for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' }).split('\n').filter(Boolean)) {
-			delete env[name];
-		}
+		const localVars = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' }).split('\n').filter(Boolean));
+		env = Object.fromEntries(Object.entries(process.env).filter(([name]: [string, string | undefined]) => !localVars.has(name.toUpperCase())));
+		env.GIT_CONFIG_GLOBAL = globalConfig;
+		env.GIT_CONFIG_NOSYSTEM = '1';
 		fs.mkdirSync(repoDir);
 		git(repoDir, 'init', '-q');
 		commitInstaller();
@@ -82,6 +82,16 @@ describe('githooks installer', () => {
 		runInstaller(repoDir);
 		expect(fs.readFileSync(path.join(sharedHooksDir, 'pre-commit'), 'utf-8')).to.equal('shared');
 		expect(fs.readdirSync(sharedHooksDir)).to.deep.equal(['pre-commit']);
+	});
+
+	it('ignores an inherited GIT_DIR of another repository', () => {
+		git(repoDir, 'config', '--global', 'core.hooksPath', sharedHooksDir);
+		const otherRepoDir = path.join(tempRoot, 'other');
+		fs.mkdirSync(otherRepoDir);
+		git(otherRepoDir, 'init', '-q');
+		runInstaller(repoDir, { GIT_DIR: path.join(otherRepoDir, '.git') });
+		expect(fs.existsSync(path.join(otherRepoDir, '.git', 'hooks', 'pre-commit'))).to.equal(false);
+		expect(fs.existsSync(path.join(repoDir, '.git', 'hooks', 'pre-commit'))).to.equal(true);
 	});
 
 	it('honours a core.hooksPath inside the git dir', () => {

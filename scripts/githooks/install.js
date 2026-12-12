@@ -18,8 +18,20 @@ function fixPath(p) {
 
 const packageRoot = fs.realpathSync(path.join(__dirname, '..', '..'));
 
+// process.env minus repo-locating vars (GIT_DIR etc. inherited from an outer git hook),
+// so git describes this package's own repository. Names compared case-insensitively for Windows.
+function ownRepoEnv() {
+	const localVars = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf-8' }).split('\n').filter(Boolean));
+	return Object.fromEntries(Object.entries(process.env).filter(([name]) => !localVars.has(name.toUpperCase())));
+}
+
+let gitEnv = null;
+
 function git(...args) {
-	return execFileSync('git', args, { cwd: packageRoot, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+	if (gitEnv === null) {
+		gitEnv = ownRepoEnv();
+	}
+	return execFileSync('git', args, { cwd: packageRoot, env: gitEnv, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
 // Canonical path of a folder that may not exist yet: resolves its parent instead.
