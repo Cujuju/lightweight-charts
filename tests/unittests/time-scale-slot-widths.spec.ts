@@ -815,6 +815,39 @@ describe('TimeScale slot widths', () => {
 		expect(ts.rightOffset()).to.be.closeTo(barsBefore, precision);
 	});
 
+	const pinnedBarCount = 77;
+	const pinnedWideBar = { time: internalTime(5), width: 2 };
+	const pinnedActions: [string, (model: ChartModel<Time>) => void][] = [
+		['a fixed-left-edge resize', (model: ChartModel<Time>) => {
+			model.timeScale().fitContent();
+			model.setWidth(500);
+		}],
+		['the left clamp', (model: ChartModel<Time>) => model.timeScale().setSlotRightOffset(-pinnedBarCount * 2)],
+	];
+	for (const [action, pin] of pinnedActions) {
+		for (const widthArrives of ['before', 'after']) {
+			it(`keeps a pixel margin displaced by ${action} pinned when a bar right of the view widens, widths ${widthArrives}`, () => {
+				const model = chartModel({ barSpacing: 20, rightOffsetPixels: 20, fixLeftEdge: true });
+				const ts = model.timeScale();
+				ts.restoreDefault();
+				if (widthArrives === 'before') {
+					ts.setSlotWidths([pinnedWideBar]);
+				}
+				model.updateTimeScale(pinnedBarCount - 1 as TimePointIndex, points(range(pinnedBarCount)), 0);
+				pin(model);
+				if (widthArrives === 'after') {
+					ts.setSlotWidths([pinnedWideBar]);
+				}
+				const before = ensureNotNull(ts.visibleLogicalRange());
+				expect(before.right()).to.be.lessThan(pinnedBarCount - 1);
+				ts.updateSlotWidths([{ time: internalTime(pinnedBarCount - 1), width: 5 }]);
+				const after = ensureNotNull(ts.visibleLogicalRange());
+				expect(after.left()).to.be.closeTo(before.left(), precision);
+				expect(after.right()).to.be.closeTo(before.right(), precision);
+			});
+		}
+	}
+
 	it('keeps the view when the base advances over whitespace from a pixel margin and the live bar widens', () => {
 		const model = chartModel({ barSpacing: 10, rightOffsetPixels: 20 });
 		const ts = model.timeScale();

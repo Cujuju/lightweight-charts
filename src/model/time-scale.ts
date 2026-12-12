@@ -1529,6 +1529,8 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		if (minRightOffset !== null && this._rightOffset < minRightOffset) {
 			this._rightOffset = minRightOffset;
 			this._visibleRangeInvalidated = true;
+			// The view is pinned to the oldest bars, not to a margin from the newest.
+			this._offsetFromBars = true;
 		}
 
 		// block scrolling of to future
