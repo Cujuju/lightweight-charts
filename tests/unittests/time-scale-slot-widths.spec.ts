@@ -782,6 +782,56 @@ describe('TimeScale slot widths', () => {
 		});
 	}
 
+	// 30 unfollowed appends scroll the last bar out of a view that started with a pixel margin
+	function unfollowedAppendsFromPixelMargin(widths: readonly InternalSlotWidth[]): { model: ChartModel<Time>; lastIndex: number } {
+		const model = chartModel({ barSpacing: 10, rightOffsetPixels: 20, shiftVisibleRangeOnNewBar: false });
+		model.timeScale().restoreDefault();
+		model.timeScale().setSlotWidths(widths);
+		const appends = 30;
+		for (let count = barCount; count <= barCount + appends; count++) {
+			model.updateTimeScale(count - 1 as TimePointIndex, points(range(count)), count === barCount ? 0 : count - 1);
+		}
+		return { model, lastIndex: barCount + appends - 1 };
+	}
+
+	for (const widthsDuringAppends of [[{ time: internalTime(5), width: 2 }], []]) {
+		it(`keeps a view scrolled back by unfollowed appends when a bar right of it widens, with ${widthsDuringAppends.length} widths before`, () => {
+			const { model, lastIndex } = unfollowedAppendsFromPixelMargin(widthsDuringAppends);
+			const ts = model.timeScale();
+			const before = coordinates(ts, lastIndex);
+			ts.updateSlotWidths([{ time: internalTime(lastIndex), width: 5 }]);
+			coordinates(ts, lastIndex).forEach((x: number, i: number) => expect(x).to.be.closeTo(before[i], precision));
+		});
+	}
+
+	it('keeps the bar offset of a view scrolled back by unfollowed appends across a clear and reload', () => {
+		const { model, lastIndex } = unfollowedAppendsFromPixelMargin([{ time: internalTime(5), width: 2 }]);
+		const ts = model.timeScale();
+		const barsBefore = ts.rightOffset();
+		const wideTime = lastIndex + 1;
+		ts.updateSlotWidths([{ time: internalTime(wideTime), width: 6 }]);
+		model.updateTimeScale(null, [], 0);
+		model.updateTimeScale(wideTime as TimePointIndex, points(range(wideTime + 1)), 0);
+		expect(ts.rightOffset()).to.be.closeTo(barsBefore, precision);
+	});
+
+	it('keeps the view when the base advances over whitespace from a pixel margin and the live bar widens', () => {
+		const model = chartModel({ barSpacing: 10, rightOffsetPixels: 20 });
+		const ts = model.timeScale();
+		ts.restoreDefault();
+		ts.setSlotWidths([{ time: internalTime(5), width: 2 }]);
+		const whitespaceBars = 60;
+		const advances = 40;
+		let base = barCount - 1;
+		model.updateTimeScale(base as TimePointIndex, points(range(barCount + whitespaceBars)), 0);
+		for (let i = 0; i < advances; i++) {
+			model.updateTimeScale(++base as TimePointIndex);
+		}
+		const before = coordinates(ts, base);
+		ts.updateSlotWidths([{ time: internalTime(base), width: 5 }]);
+		coordinates(ts, base).forEach((x: number, i: number) => expect(x).to.be.closeTo(before[i], precision));
+	});
+
 	it('keeps the view in place when a wide appended bar is not followed and the offset is in bars', () => {
 		const options = chartOptionsDefaults<Time>();
 		options.timeScale = { ...options.timeScale, rightOffset: 20, shiftVisibleRangeOnNewBar: false };
