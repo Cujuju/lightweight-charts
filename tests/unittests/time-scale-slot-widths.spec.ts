@@ -815,6 +815,27 @@ describe('TimeScale slot widths', () => {
 		expect(ts.rightOffset()).to.be.closeTo(barsBefore, precision);
 	});
 
+	for (const offset of [{ rightOffsetPixels: -20 }, { rightOffset: -2 }]) {
+		it(`keeps an unfollowed view when a range listener sets the first width during the base advance, ${Object.keys(offset)[0]}`, () => {
+			const model = chartModel({ barSpacing: 10, fixLeftEdge: true, shiftVisibleRangeOnNewBar: false, ...offset });
+			const ts = model.timeScale();
+			ts.restoreDefault();
+			model.updateTimeScale(barCount - 1 as TimePointIndex, points(range(barCount)), 0);
+			const before = coordinates(ts, barCount);
+			let widthSet = false;
+			ts.logicalRangeChanged().subscribe(() => {
+				if (!widthSet) {
+					widthSet = true;
+					ts.updateSlotWidths([{ time: internalTime(barCount), width: 5 }]);
+				}
+			});
+
+			model.updateTimeScale(barCount as TimePointIndex, points(range(barCount + 1)), barCount);
+			expect(widthSet).to.equal(true);
+			coordinates(ts, barCount).forEach((x: number, i: number) => expect(x).to.be.closeTo(before[i], precision));
+		});
+	}
+
 	const pinnedBarCount = 77;
 	const pinnedWideBar = { time: internalTime(5), width: 2 };
 	const pinnedActions: [string, (model: ChartModel<Time>) => void][] = [

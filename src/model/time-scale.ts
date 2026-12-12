@@ -865,25 +865,31 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	 * @returns The shift in default-width slots, for a running animation.
 	 */
 	public advanceBaseIndex(baseIndex: TimePointIndex, delta: number): number {
-		const slots = this._slots;
+		const hadSlots = this._slots !== null;
+		const slotOffsetBefore = this._rightOffset;
 		const barOffsetBefore = this._barsToKeep();
 		// The compensated offset holds a scrolled-back view, not a pixel margin, as master's setRightOffset recorded it.
 		this._offsetFromBars = true;
-		if (slots === null) {
+		if (hadSlots) {
+			this._barOffsetBeforeUpdate = null;
+			this._visibleRangeInvalidated = true;
+			this._baseIndexOrNull = baseIndex;
+			this._refreshSlotBarSpacing();
+		} else {
 			// apply the new base index first so that the shifted offset is clamped against it
 			this.setBaseIndex(baseIndex);
+		}
+		// A range listener notified by setBaseIndex may have set the first widths and moved the offset.
+		const slots = this._slots;
+		if (slots === null) {
 			return this.shiftRightOffset(delta);
 		}
 
-		this._barOffsetBeforeUpdate = null;
-		this._visibleRangeInvalidated = true;
-		this._baseIndexOrNull = baseIndex;
-		this._refreshSlotBarSpacing();
 		// A scrolled-back view keeps its logical index. A pixel margin or visible gap shifts by the width of the new bars.
 		// One clamp follows, because the offset limits depend on the widths of the new last bars.
 		const slotShift = barOffsetBefore !== null
 			? this._slotShiftToBars(barOffsetBefore - delta)
-			: slots.spanBefore(baseIndex + 1, delta);
+			: slots.spanBefore(baseIndex + 1, delta) + (hadSlots ? 0 : this._rightOffset - slotOffsetBefore);
 		this._compensateRightOffset(slotShift);
 		this._doFixLeftEdge();
 		return slotShift;
