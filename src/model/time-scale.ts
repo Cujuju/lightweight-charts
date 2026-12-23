@@ -864,7 +864,7 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 	}
 
 	/**
-	 * Sets a base index that moved `delta` bars to the right without moving the view.
+	 * Moves the base by a signed number of bars without moving the view.
 	 *
 	 * @returns The shift in default-width slots, for a running animation.
 	 */
@@ -874,11 +874,14 @@ export class TimeScale<HorzScaleItem> implements ITimeScale {
 		const barOffsetBefore = this._barsToKeep();
 		// The compensated offset holds a scrolled-back view, not a pixel margin, as master's setRightOffset recorded it.
 		this._offsetFromBars = true;
-		if (hadSlots) {
+		// A retreating base must shift before clamping at the oldest visible bar.
+		if (hadSlots || delta < 0) {
 			this._barOffsetBeforeUpdate = null;
 			this._visibleRangeInvalidated = true;
 			this._baseIndexOrNull = baseIndex;
-			this._refreshSlotBarSpacing();
+			if (hadSlots) {
+				this._refreshSlotBarSpacing();
+			}
 		} else {
 			// apply the new base index first so that the shifted offset is clamped against it
 			this.setBaseIndex(baseIndex);

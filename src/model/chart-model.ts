@@ -489,6 +489,7 @@ export interface IChartModelBase {
 	swapPanes(first: number, second: number): void;
 	movePane(from: number, to: number): void;
 	removePane(index: number): void;
+	isLastVisiblePane(pane: Pane): boolean;
 	changePanesHeight(paneIndex: number, height: number): void;
 
 	colorParser(): ColorParser;
@@ -505,6 +506,9 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 	private readonly _rendererOptionsProvider: PriceAxisRendererOptionsProvider;
 
 	private readonly _timeScale: TimeScale<HorzScaleItem>;
+	private _dataBaseIndex: TimePointIndex | null = null;
+	private _baseTime: InternalHorzScaleItem | null = null;
+	private _baseTimeIndex: TimePointIndex | null = null;
 	private _timeScaleAnimation: ITimeScaleAnimation | null = null;
 	private readonly _panes: Pane[] = [];
 	private readonly _crosshair: Crosshair;
@@ -715,22 +719,33 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 		}
 
 		assert(index >= 0 && index < this._panes.length, 'Invalid pane index');
+		if (this.isLastVisiblePane(this._panes[index])) {
+			return;
+		}
 
 		this._panes.splice(index, 1);
 		this.fullUpdate();
 	}
 
+	public isLastVisiblePane(pane: Pane): boolean {
+		return pane.visible() && this._panes.every((other: Pane) => other === pane || !other.visible());
+	}
+
 	public changePanesHeight(paneIndex: number, height: number): void {
-		if (this._panes.length < 2) {
+		const visiblePanes = this._panes.filter((pane: Pane) => pane.visible());
+		if (visiblePanes.length < 2) {
 			return;
 		}
 
 		assert(paneIndex >= 0 && paneIndex < this._panes.length, 'Invalid pane index');
 		const targetPane = this._panes[paneIndex];
+		if (!targetPane.visible()) {
+			return;
+		}
 
-		const totalStretch = this._panes.reduce((prevValue: number, pane: Pane) => prevValue + pane.stretchFactor(), 0);
-		const totalHeight = this._panes.reduce((prevValue: number, pane: Pane) => prevValue + pane.height(), 0);
-		const maxPaneHeight = totalHeight - MIN_PANE_HEIGHT * (this._panes.length - 1);
+		const totalStretch = visiblePanes.reduce((prevValue: number, pane: Pane) => prevValue + pane.stretchFactor(), 0);
+		const totalHeight = visiblePanes.reduce((prevValue: number, pane: Pane) => prevValue + pane.height(), 0);
+		const maxPaneHeight = totalHeight - MIN_PANE_HEIGHT * (visiblePanes.length - 1);
 		height = Math.min(maxPaneHeight, Math.max(MIN_PANE_HEIGHT, height));
 		const pixelStretchFactor = totalStretch / totalHeight;
 
@@ -738,9 +753,9 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 		targetPane.setStretchFactor(height * pixelStretchFactor);
 
 		let otherPanesChange = height - oldHeight;
-		let panesCount = this._panes.length - 1;
+		let panesCount = visiblePanes.length - 1;
 
-		for (const pane of this._panes) {
+		for (const pane of visiblePanes) {
 			if (pane !== targetPane) {
 				const newPaneHeight = Math.min(maxPaneHeight, Math.max(30, pane.height() - otherPanesChange / panesCount));
 				otherPanesChange -= (pane.height() - newPaneHeight);
@@ -951,7 +966,16 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 		this._crosshair.updateAllViews();
 	}
 
-	public updateTimeScale(newBaseIndex: TimePointIndex | null, newPoints?: readonly TimeScalePoint[], firstChangedPointIndex?: number): void {
+	public setBaseTime(time: InternalHorzScaleItem | null): void {
+		this.updateTimeScale(this._dataBaseIndex, undefined, undefined, time);
+		this.recalculateAllPanes();
+		this.lightUpdate();
+	}
+
+	public updateTimeScale(
+		dataBaseIndex: TimePointIndex | null, newPoints?: readonly TimeScalePoint[], firstChangedPointIndex?: number,
+		baseTime: InternalHorzScaleItem | null = this._baseTime
+	): void {
 		const oldFirstTime = this._timeScale.indexToTime(0 as TimePointIndex);
 
 		if (newPoints !== undefined && firstChangedPointIndex !== undefined) {
@@ -961,24 +985,17 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 		const newFirstTime = this._timeScale.indexToTime(0 as TimePointIndex);
 
 		const currentBaseIndex = this._timeScale.baseIndex();
+		const wasAnchored = this._dataBaseIndex !== null && currentBaseIndex > this._dataBaseIndex;
+		const newBaseIndex = this._resolveBaseIndex(dataBaseIndex, baseTime, newPoints !== undefined);
 		const visibleBars = this._timeScale.visibleStrictRange();
 
-		// if time scale cannot return current visible bars range (e.g. time scale has zero-width)
-		// then we do not need to update right offset to shift visible bars range to have the same right offset as we have before new bar
-		// (and actually we cannot)
-		if (visibleBars !== null && oldFirstTime !== null && newFirstTime !== null) {
-			const isLastSeriesBarVisible = visibleBars.contains(currentBaseIndex);
-			const isLeftBarShiftToLeft = this._horzScaleBehavior.key(oldFirstTime) > this._horzScaleBehavior.key(newFirstTime);
-			const isSeriesPointsAdded = newBaseIndex !== null && newBaseIndex > currentBaseIndex;
-			const isSeriesPointsAddedToRight = isSeriesPointsAdded && !isLeftBarShiftToLeft;
-
-			const allowShiftWhenReplacingWhitespace = this._timeScale.options().allowShiftVisibleRangeOnWhitespaceReplacement;
-			const replacedExistingWhitespace = firstChangedPointIndex === undefined;
-			const needShiftVisibleRangeOnNewBar = isLastSeriesBarVisible && (!replacedExistingWhitespace || allowShiftWhenReplacingWhitespace) && this._timeScale.options().shiftVisibleRangeOnNewBar;
-			if (isSeriesPointsAddedToRight && !needShiftVisibleRangeOnNewBar) {
-				// keep the visible range in place: shift everything that holds an absolute right offset
-				// (the time scale, its scroll gesture snapshot and a running animation)
-				const delta = newBaseIndex - currentBaseIndex;
+		// A prepend renumbers existing bars. Keep the offset so the view stays on the same dates.
+		if (visibleBars !== null && newBaseIndex !== null && oldFirstTime !== null && newFirstTime !== null &&
+			this._horzScaleBehavior.key(oldFirstTime) <= this._horzScaleBehavior.key(newFirstTime)) {
+			const delta = newBaseIndex - currentBaseIndex;
+			const replacingWhitespace = firstChangedPointIndex === undefined && newBaseIndex === dataBaseIndex;
+			if (this._shouldKeepView(delta, visibleBars.contains(currentBaseIndex), wasAnchored, replacingWhitespace)) {
+				// Compensate the viewport, active drag and running animation together.
 				this.shiftTimeScaleAnimation(this._timeScale.advanceBaseIndex(newBaseIndex, delta));
 				return;
 			}
@@ -1287,12 +1304,31 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 	}
 
 	private _cleanupIfPaneIsEmpty(pane: Pane): boolean {
-		if (!pane.preserveEmptyPane() && (pane.dataSources().length === 0 && this._panes.length > 1)) {
+		if (!pane.preserveEmptyPane() && (pane.dataSources().length === 0 && this._panes.length > 1) && !this.isLastVisiblePane(pane)) {
 			this._panes.splice(this.getPaneIndex(pane), 1);
 			this.fullUpdate();
 			return true;
 		}
 
 		return false;
+	}
+
+	private _resolveBaseIndex(dataIndex: TimePointIndex | null, time: InternalHorzScaleItem | null, axisChanged: boolean): TimePointIndex | null {
+		this._dataBaseIndex = dataIndex;
+		// Price ticks reuse the index until the axis or requested time changes.
+		if (axisChanged || time !== this._baseTime) {
+			this._baseTime = time;
+			this._baseTimeIndex = time === null ? null : this._timeScale.timeToIndex(time, false);
+		}
+		const anchor = this._baseTimeIndex;
+		return anchor !== null && dataIndex !== null && anchor > dataIndex ? anchor : dataIndex;
+	}
+
+	private _shouldKeepView(delta: number, visible: boolean, wasAnchored: boolean, replacingWhitespace: boolean): boolean {
+		if (delta <= 0) {
+			return delta < 0 && wasAnchored && !visible;
+		}
+		const options = this._timeScale.options();
+		return !visible || !options.shiftVisibleRangeOnNewBar || (replacingWhitespace && !options.allowShiftVisibleRangeOnWhitespaceReplacement);
 	}
 }

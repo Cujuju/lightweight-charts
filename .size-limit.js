@@ -8,7 +8,7 @@ export default [
 	{
 		name: 'ESM',
 		path: 'dist/lightweight-charts.production.mjs',
-		limit: '54.5 KB',
+		limit: '55.25 KB',
 		import: '*',
 		ignore: ['fancy-canvas'],
 		brotli: true,
@@ -32,7 +32,7 @@ export default [
 	{
 		name: 'ESM createYieldCurveChart',
 		path: 'dist/lightweight-charts.production.mjs',
-		limit: '45.75 KB',
+		limit: '46.5 KB',
 		import: '{ createYieldCurveChart }',
 		ignore: ['fancy-canvas'],
 		brotli: true,
@@ -48,14 +48,14 @@ export default [
 	{
 		name: 'Standalone-ESM',
 		path: 'dist/lightweight-charts.standalone.production.mjs',
-		limit: '56 KB',
+		limit: '56.75 KB',
 		import: '*',
 		brotli: true,
 	},
 	{
 		name: 'Standalone',
 		path: 'dist/lightweight-charts.standalone.production.js',
-		limit: '56 KB',
+		limit: '56.75 KB',
 		brotli: true,
 	},
 	{

@@ -11,7 +11,7 @@ import { CrosshairMode } from '../model/crosshair';
 import { DataUpdatesConsumer, isFulfilledData, SeriesDataItemTypeMap, WhitespaceData } from '../model/data-consumer';
 import { DataLayer, DataUpdateResponse, SeriesChanges } from '../model/data-layer';
 import { CustomData, ICustomSeriesPaneView } from '../model/icustom-series';
-import { IHorzScaleBehavior } from '../model/ihorz-scale-behavior';
+import { IHorzScaleBehavior, InternalHorzScaleItem } from '../model/ihorz-scale-behavior';
 import { Pane } from '../model/pane';
 import { Series } from '../model/series';
 import { SeriesPlotRow } from '../model/series-data';
@@ -228,8 +228,9 @@ export class ChartApi<HorzScaleItem> implements IChartApiBase<HorzScaleItem>, Da
 		this._seriesMapReversed.delete(series);
 	}
 
-	public applyNewData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][]): void {
-		this._sendUpdateToChart(this._dataLayer.setSeriesData(series, data));
+	public applyNewData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][], baseTime?: HorzScaleItem | null): void {
+		const time = baseTime === undefined ? undefined : baseTime === null ? null : this._horzScaleBehavior.convertHorzItemToInternal(baseTime);
+		this._sendUpdateToChart(this._dataLayer.setSeriesData(series, data), time);
 	}
 
 	public updateData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType], historicalUpdate: boolean): void {
@@ -408,7 +409,7 @@ export class ChartApi<HorzScaleItem> implements IChartApiBase<HorzScaleItem>, Da
 		return res;
 	}
 
-	private _sendUpdateToChart(update: DataUpdateResponse): void {
+	private _sendUpdateToChart(update: DataUpdateResponse, baseTime?: InternalHorzScaleItem | null): void {
 		const model = this._chartWidget.model();
 
 		for (const series of update.series.keys()) {
@@ -416,7 +417,7 @@ export class ChartApi<HorzScaleItem> implements IChartApiBase<HorzScaleItem>, Da
 			// Invalidate cached pane items before their logical indexes change.
 			series.invalidatePaneViewData();
 		}
-		model.updateTimeScale(update.timeScale.baseIndex, update.timeScale.points, update.timeScale.firstChangedPointIndex);
+		model.updateTimeScale(update.timeScale.baseIndex, update.timeScale.points, update.timeScale.firstChangedPointIndex, baseTime);
 		update.series.forEach((value: SeriesChanges, series: Series<SeriesType>) => series.setData(value.data, value.info));
 
 		model.timeScale().recalculateIndicesWithData();

@@ -35,9 +35,18 @@ export interface SlotWidth<HorzScaleItem> {
 /** Interface to chart time scale */
 export interface ITimeScaleApi<HorzScaleItem> {
 	/**
-	 * Return the distance from the right edge of the time scale to the lastest bar of the series measured in bars.
+	 * Return the distance from the right edge to the time scale base, measured in bars.
 	 */
 	scrollPosition(): number;
+
+	/**
+	 * Anchor the right offset to the later of the last populated bar across all series and an exact time on the axis.
+	 * This creates no points or prices. A missing time is ignored until it appears. The anchor persists across updates.
+	 * To change the anchor while replacing data, use {@link ISeriesApi.setData} with `baseTime`.
+	 *
+	 * @param time - Axis time or `null` to restore the last populated bar.
+	 */
+	setBaseTime(time: HorzScaleItem | null): void;
 
 	/**
 	 * Scrolls the chart to the specified position.
@@ -197,12 +206,25 @@ export interface ITimeScaleApi<HorzScaleItem> {
 	slotWidth(logical: Logical): number | null;
 
 	/**
-	 * Returns a width of the time scale.
+	 * Returns the width of the time scale.
+	 *
+	 * Returns `0` while the time scale is hidden (`timeScale.visible: false`).
+	 * Sizes are calculated during the next render, so after changing options
+	 * that affect the layout (for example toggling `timeScale.visible`) the
+	 * returned value may be out of date until the next animation frame.
+	 *
+	 * To get the width that the time scale occupies (or would occupy if it
+	 * were visible), use {@link IChartApiBase.paneSize} - the time scale
+	 * spans the full pane width when visible.
 	 */
 	width(): number;
 
 	/**
-	 * Returns a height of the time scale.
+	 * Returns the height of the time scale.
+	 *
+	 * Returns `0` while the time scale is hidden (`timeScale.visible: false`).
+	 * Like {@link width}, the value is updated during the next render after
+	 * a layout-affecting options change.
 	 */
 	height(): number;
 

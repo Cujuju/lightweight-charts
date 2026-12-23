@@ -29,6 +29,12 @@ export type DataChangedScope = 'full' | 'update';
  */
 export type DataChangedHandler = (scope: DataChangedScope) => void;
 
+/** Options applied atomically with a full series replacement. */
+export interface SetDataOptions<HorzScaleItem> {
+	/** Chart-wide {@link ITimeScaleApi.setBaseTime | base time}. Use `null` to clear the anchor. */
+	baseTime: HorzScaleItem | null;
+}
+
 /**
  * Represents a range of bars and the number of bars outside the range.
  */
@@ -145,6 +151,7 @@ export interface ISeriesApi<
 	 * Sets or replaces series data.
 	 *
 	 * @param data - Ordered (earlier time point goes first) array of data items. Old data is fully replaced with the new one.
+	 * @param options - Set the chart-wide {@link ITimeScaleApi.setBaseTime | base time} in the same update. Omit to retain it or pass `baseTime: null` to clear it.
 	 * @example Setting data to a line series
 	 * ```js
 	 * lineSeries.setData([
@@ -160,7 +167,7 @@ export interface ISeriesApi<
 	 * ]);
 	 * ```
 	 */
-	setData(data: TData[]): void;
+	setData(data: TData[], options?: SetDataOptions<HorzScaleItem>): void;
 
 	/**
 	 * Adds new data item to the existing set (or updates the latest item if times of the passed/latest items are equal).
