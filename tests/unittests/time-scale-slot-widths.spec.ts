@@ -159,6 +159,24 @@ describe('SlotLayout', () => {
 });
 
 describe('TimeScale slot widths', () => {
+	it('preserves historical coordinates as a blank anchor advances and retreats', () => {
+		const model = chartModel({ barSpacing: 10 });
+		const timestamps = range(barCount);
+		const lastPrice = barCount - 20 as TimePointIndex;
+		model.updateTimeScale(lastPrice, points(timestamps), 0);
+		const ts = model.timeScale();
+		ts.setSlotWidths(slotWidths(timestamps));
+		ts.setRightOffset(-30);
+		const historicalBar = lastPrice - 40 as TimePointIndex;
+		const x = ts.indexToCoordinate(historicalBar);
+		const api = new TimeScaleApi(model, axis, behavior);
+		for (const time of [barCount - 2, barCount - 10, null]) {
+			api.setBaseTime(time as UTCTimestamp | null);
+			expect(ts.baseIndex()).to.equal(time ?? lastPrice);
+			expect(ts.indexToCoordinate(historicalBar)).to.be.closeTo(x, precision);
+		}
+	});
+
 	it('notifies the crosshair listener once when it reapplies the same slot width', () => {
 		const model = chartModel({});
 		const ts = model.timeScale();

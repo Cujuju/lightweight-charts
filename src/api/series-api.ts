@@ -33,7 +33,7 @@ import { type IChartApiBase } from './ichart-api';
 import { IPaneApi } from './ipane-api';
 import { IPriceLine } from './iprice-line';
 import { IPriceScaleApi } from './iprice-scale-api';
-import { BarsInfo, DataChangedHandler, DataChangedScope, ISeriesApi } from './iseries-api';
+import { BarsInfo, DataChangedHandler, DataChangedScope, ISeriesApi, SetDataOptions } from './iseries-api';
 import { ISeriesPrimitive } from './iseries-primitive-api';
 import { priceLineOptionsDefaults } from './options/price-line-options-defaults';
 import { PriceLine } from './price-line-api';
@@ -147,11 +147,11 @@ export class SeriesApi<
 		return result;
 	}
 
-	public setData(data: TData[]): void {
+	public setData(data: TData[], options?: SetDataOptions<HorzScaleItem>): void {
 		checkItemsAreOrdered(data, this._horzScaleBehavior);
 		checkSeriesValuesType(this._series.seriesType(), data);
 
-		this._dataUpdatesConsumer.applyNewData(this._series, data);
+		this._dataUpdatesConsumer.applyNewData(this._series, data, options?.baseTime);
 		this._onDataChanged('full');
 	}
 
