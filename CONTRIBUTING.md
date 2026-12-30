@@ -11,6 +11,7 @@
 > - PRs here target `master`. The maintainer picks the merge method.
 > - Upstream syncs come in as PRs that merge upstream `master`. They must be merged with a merge commit,
 >   never squashed or rebased, so later syncs stay clean.
+> - [AGENTS.md](./AGENTS.md) covers local verification in this fork.
 
 <!-- fork:end -->
 
