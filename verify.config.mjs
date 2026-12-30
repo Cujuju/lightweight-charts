@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-// The library plan below splits these scripts into steps. If upstream edits one, every change runs the full verify.
+// The commands and steps below stand in for these scripts. If upstream edits one, every change runs the full verify.
 const MIRRORED_SCRIPTS = {
 	verify: 'npm-run-all clean -p build:prod check-markdown-links -p build:toolkit lint check-dts-docs check-bundle-host-names tsc-verify test size-limit -p type-tests',
 	lint: 'npm-run-all -p lint:**',
@@ -12,6 +12,20 @@ const MIRRORED_SCRIPTS = {
 	'tsc-verify': 'node website/scripts/generate-versions-dts.js && tsc -b tsconfig.composite.json',
 	test: 'esno --import ./tests/unittests/setup.units.mjs --test "./tests/unittests/**/*.spec.ts" "./packages/*/tests/unit/**/*.spec.ts"',
 	'type-tests': 'tsc -b ./src/tsconfig.composite.json && tsc -p ./tests/type-checks/tsconfig.composite.json --noEmit && pnpm build:prod && pnpm --filter @tradingview/lwc-toolkit --filter "@tradingview/lwc-plugin-*" build && node scripts/plugins/type-tests.mjs',
+};
+
+// Run by scripts/verify-library.mjs: one build, then the checks in parallel.
+export const LIBRARY_BUILD = 'pnpm run clean && pnpm run build:prod && pnpm run build:toolkit && node website/scripts/generate-versions-dts.js';
+
+export const LIBRARY_CHECKS = {
+	eslint: 'pnpm run lint:eslint',
+	typecheck: 'pnpm exec tsc -b tsconfig.composite.json && pnpm exec tsc -p tests/type-checks/tsconfig.composite.json --noEmit',
+	'plugin type tests': 'pnpm --filter "@tradingview/lwc-plugin-*" build && node scripts/plugins/type-tests.mjs',
+	'typings docs': 'pnpm run check-dts-docs',
+	'bundle host names': 'pnpm run check-bundle-host-names',
+	'size limits': 'pnpm run size-limit',
+	// Package tests load the built library, so every unit test runs.
+	'unit tests': 'pnpm run test',
 };
 
 // First match wins.
@@ -70,25 +84,6 @@ function fileReadingSpecs(root) {
 
 const node = (script, ...args) => [process.execPath, script, ...args];
 
-function librarySteps() {
-	const afterBuild = (name, resources, command) => ({ name, command, resources, needsBuild: true });
-	return [
-		{
-			name: 'build',
-			prerequisite: true,
-			command: 'pnpm run clean && pnpm run build:prod && pnpm run build:toolkit && node website/scripts/generate-versions-dts.js',
-		},
-		afterBuild('eslint', 2, 'pnpm run lint:eslint'),
-		afterBuild('typecheck', 2, 'pnpm exec tsc -b tsconfig.composite.json && pnpm exec tsc -p tests/type-checks/tsconfig.composite.json --noEmit'),
-		afterBuild('plugin type tests', 4, 'pnpm --filter "@tradingview/lwc-plugin-*" build && node scripts/plugins/type-tests.mjs'),
-		afterBuild('typings docs', 2, 'pnpm run check-dts-docs'),
-		afterBuild('bundle host names', 1, 'pnpm run check-bundle-host-names'),
-		afterBuild('size limits', 4, 'pnpm run size-limit'),
-		// Package tests load the built library, so every unit test runs.
-		afterBuild('unit tests', 'exclusive', 'pnpm run test'),
-	];
-}
-
 // eslint-disable-next-line import/no-default-export
 export default function forkChecks({ root, changed, full }) {
 	const reason = fullReason(root, changed, full);
@@ -105,9 +100,9 @@ export default function forkChecks({ root, changed, full }) {
 	const of = kind => changed.filter(file => kindOf(file) === kind);
 	const library = of('library').length !== 0;
 	const docs = of('docs');
-	const steps = library ? librarySteps() : [];
+	const steps = library ? [{ name: 'library', command: node('scripts/verify-library.mjs'), resources: 'exclusive' }] : [];
 
-	// The library's ESLint and unit test steps already cover every file.
+	// The library's ESLint and unit test checks already cover every file.
 	if (!library) {
 		const lintable = [...of('spec'), ...of('script'), ...docs];
 		if (lintable.length !== 0) {

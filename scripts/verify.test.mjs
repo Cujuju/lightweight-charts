@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
-import forkChecks from '../verify.config.mjs';
+import forkChecks, { LIBRARY_BUILD, LIBRARY_CHECKS } from '../verify.config.mjs';
 
 // Git hooks may pass their own checkout and index to subprocesses.
 for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) {
@@ -26,12 +26,12 @@ const E2E = 'tests/e2e/graphics/test-cases/panes/pane.js';
 const HOOK = 'scripts/githooks/install.js';
 const EXAMPLE = 'plugin-examples/src/plugins/a/a.ts';
 
-const LIBRARY = ['build', 'eslint', 'typecheck', 'plugin type tests', 'typings docs', 'bundle host names', 'size limits', 'unit tests'];
+const LIBRARY = ['library'];
 const FULL = ['selection tests', 'verify'];
 
 const UNTRACED = [
 	'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.eslintrc.cjs', '.eslintignore', '.markdownlint.json',
-	'tsconfig.options.json', 'src/tsconfig.model.json', 'rollup.config.js', 'dts-config.json', 'verify.config.mjs', 'scripts/verify.test.mjs',
+	'tsconfig.options.json', 'src/tsconfig.model.json', 'rollup.config.js', 'dts-config.json', 'verify.config.mjs', 'scripts/verify.test.mjs', 'scripts/verify-library.mjs',
 	'tests/setup.mjs', 'tests/unittests/setup.units.mjs', 'tests/unittests/tsconfig.composite.json', 'tests/type-checks/series.ts',
 	'tests/fixtures/plugins/valid-plugin/package.json', 'tests/e2e/graphics/runner.ts', 'scripts/plugins/utils.mjs',
 	'packages/lwc-toolkit/src/time.ts', 'packages/lwc-toolkit/README.md', 'website/versions.json', 'plugin-examples/package.json',
@@ -63,9 +63,12 @@ function select(changed, { full = false, from = root } = {}) {
 test('a library change builds once and runs every check on the build', () => {
 	const { names, steps, command } = select([SRC, SPEC, E2E]);
 	assert.deepEqual(names, LIBRARY);
-	assert.deepEqual(steps.filter(step => !step.needsBuild).map(step => step.name), ['build']);
-	assert.equal(command('unit tests'), 'pnpm run test');
-	assert.equal(command('eslint'), 'pnpm run lint:eslint');
+	assert.equal(steps[0].resources, 'exclusive');
+	assert.match(command('library'), /scripts\/verify-library\.mjs$/);
+	assert.match(LIBRARY_BUILD, /build:prod && pnpm run build:toolkit/);
+	assert.deepEqual(Object.keys(LIBRARY_CHECKS), ['eslint', 'typecheck', 'plugin type tests', 'typings docs', 'bundle host names', 'size limits', 'unit tests']);
+	assert.equal(LIBRARY_CHECKS.eslint, 'pnpm run lint:eslint');
+	assert.equal(LIBRARY_CHECKS['unit tests'], 'pnpm run test');
 });
 
 test('documentation adds the markdown checks to a library change', () => {
