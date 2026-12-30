@@ -24,8 +24,8 @@ const KINDS = [
 	// `verify` ignores the example sources: ESLint skips them and no TypeScript project includes them.
 	['unchecked', /^(?:plugin-examples|indicator-examples)\/src\/.+\.(?:ts|html|css)$/],
 ];
-// These change types in files that never import them.
-const AUGMENTS_TYPES = /declare\s+(?:global|module)\b/;
+// A script file, or a module that augments, changes types in files that never import it.
+const changesGlobalTypes = source => !/^import /m.test(source) || /declare\s+(?:global|module)\b/.test(source);
 // No import shows what these read, so they always run.
 const READS_FILES = /node:(?:fs|child_process)|import\.meta/;
 
@@ -55,7 +55,7 @@ function fullReason(root, changed, full) {
 	if (untraced) {
 		return `untraced ${untraced}`;
 	}
-	const augmenting = changed.find(file => kindOf(file) === 'spec' && AUGMENTS_TYPES.test(readFileSync(path.join(root, file), 'utf8')));
+	const augmenting = changed.find(file => kindOf(file) === 'spec' && changesGlobalTypes(readFileSync(path.join(root, file), 'utf8')));
 	if (augmenting) {
 		return `global types in ${augmenting}`;
 	}

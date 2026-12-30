@@ -20,6 +20,7 @@ const SRC = 'src/model/time-scale.ts';
 const SPEC = 'tests/unittests/plain.spec.ts';
 const READER = 'tests/unittests/reader.spec.ts';
 const AUGMENTING = 'tests/unittests/augmenting.spec.ts';
+const SCRIPT_SPEC = 'tests/unittests/script.spec.ts';
 const DOC = 'website/docs/guide.md';
 const E2E = 'tests/e2e/graphics/test-cases/panes/pane.js';
 const HOOK = 'scripts/githooks/install.js';
@@ -43,7 +44,8 @@ const files = {
 	...Object.fromEntries([SRC, DOC, E2E, HOOK, EXAMPLE, ...UNTRACED].map(file => [file, ''])),
 	'package.json': packageJson,
 	[SPEC]: 'import { describe } from \'node:test\';',
-	[AUGMENTING]: 'declare global { interface Math {} }',
+	[AUGMENTING]: 'import { describe } from \'node:test\';\ndeclare global { interface Math {} }',
+	[SCRIPT_SPEC]: 'interface Math {}',
 	[READER]: 'import { readFileSync } from \'node:fs\';',
 };
 for (const [file, source] of Object.entries(files)) {
@@ -107,7 +109,9 @@ test('anything the selection cannot trace runs the full verify', () => {
 });
 
 test('a spec that changes global types runs the full verify', () => {
-	assert.deepEqual(select([AUGMENTING]).names, FULL);
+	for (const file of [AUGMENTING, SCRIPT_SPEC]) {
+		assert.deepEqual(select([file]).names, FULL, file);
+	}
 });
 
 test('deleted files, --full, an empty change and oversized changes run the full verify', () => {
