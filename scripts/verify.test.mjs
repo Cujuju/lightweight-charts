@@ -19,6 +19,7 @@ const packageJson = readFileSync(path.join(repoRoot, 'package.json'), 'utf8');
 const SRC = 'src/model/time-scale.ts';
 const SPEC = 'tests/unittests/plain.spec.ts';
 const READER = 'tests/unittests/reader.spec.ts';
+const AUGMENTING = 'tests/unittests/augmenting.spec.ts';
 const DOC = 'website/docs/guide.md';
 const E2E = 'tests/e2e/graphics/test-cases/panes/pane.js';
 const HOOK = 'scripts/githooks/install.js';
@@ -42,6 +43,7 @@ const files = {
 	...Object.fromEntries([SRC, DOC, E2E, HOOK, EXAMPLE, ...UNTRACED].map(file => [file, ''])),
 	'package.json': packageJson,
 	[SPEC]: 'import { describe } from \'node:test\';',
+	[AUGMENTING]: 'declare global { interface Math {} }',
 	[READER]: 'import { readFileSync } from \'node:fs\';',
 };
 for (const [file, source] of Object.entries(files)) {
@@ -104,6 +106,10 @@ test('anything the selection cannot trace runs the full verify', () => {
 	}
 });
 
+test('a spec that changes global types runs the full verify', () => {
+	assert.deepEqual(select([AUGMENTING]).names, FULL);
+});
+
 test('deleted files, --full, an empty change and oversized changes run the full verify', () => {
 	assert.deepEqual(select([SRC, 'src/model/deleted.ts']).names, FULL);
 	assert.deepEqual(select([SPEC], { full: true }).names, FULL);
@@ -111,13 +117,13 @@ test('deleted files, --full, an empty change and oversized changes run the full 
 	assert.deepEqual(select(Array(2000).fill(DOC)).names, FULL);
 });
 
-test('an edited package script runs the full verify until the library steps are updated', () => {
+test('an added or edited package script runs the full verify until the library steps are updated', () => {
 	const edited = JSON.parse(packageJson);
-	edited.scripts.verify += ' new-check';
+	edited.scripts['lint:new'] = 'new-check';
 	const manifest = path.join(root, 'package.json');
 	writeFileSync(manifest, JSON.stringify(edited));
 	try {
-		assert.match(select([DOC]).summary, /script "verify" differs/);
+		assert.match(select([DOC]).summary, /script "lint:new" differs/);
 	} finally {
 		writeFileSync(manifest, packageJson);
 	}

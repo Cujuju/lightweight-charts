@@ -7,6 +7,8 @@ import path from 'node:path';
 const MIRRORED_SCRIPTS = {
 	verify: 'npm-run-all clean -p build:prod check-markdown-links -p build:toolkit lint check-dts-docs check-bundle-host-names tsc-verify test size-limit -p type-tests',
 	lint: 'npm-run-all -p lint:**',
+	'lint:eslint': 'eslint --format=unix ./',
+	'lint:md': 'markdownlint "**/*.md"',
 	'tsc-verify': 'node website/scripts/generate-versions-dts.js && tsc -b tsconfig.composite.json',
 	test: 'esno --import ./tests/unittests/setup.units.mjs --test "./tests/unittests/**/*.spec.ts" "./packages/*/tests/unit/**/*.spec.ts"',
 	'type-tests': 'tsc -b ./src/tsconfig.composite.json && tsc -p ./tests/type-checks/tsconfig.composite.json --noEmit && pnpm build:prod && pnpm --filter @tradingview/lwc-toolkit --filter "@tradingview/lwc-plugin-*" build && node scripts/plugins/type-tests.mjs',
@@ -22,6 +24,8 @@ const KINDS = [
 	// `verify` ignores the example sources: ESLint skips them and no TypeScript project includes them.
 	['unchecked', /^(?:plugin-examples|indicator-examples)\/src\/.+\.(?:ts|html|css)$/],
 ];
+// These change types in files that never import them.
+const AUGMENTS_TYPES = /declare\s+(?:global|module)\b/;
 // No import shows what these read, so they always run.
 const READS_FILES = /node:(?:fs|child_process)|import\.meta/;
 
@@ -38,7 +42,8 @@ function fullReason(root, changed, full) {
 		return 'no changes';
 	}
 	const { scripts } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-	const edited = Object.keys(MIRRORED_SCRIPTS).find(name => scripts[name] !== MIRRORED_SCRIPTS[name]);
+	const mirrored = [...Object.keys(MIRRORED_SCRIPTS), ...Object.keys(scripts).filter(name => name.startsWith('lint:'))];
+	const edited = mirrored.find(name => scripts[name] !== MIRRORED_SCRIPTS[name]);
 	if (edited) {
 		return `package.json script "${edited}" differs from verify.config.mjs`;
 	}
@@ -49,6 +54,10 @@ function fullReason(root, changed, full) {
 	const untraced = changed.find(file => !kindOf(file));
 	if (untraced) {
 		return `untraced ${untraced}`;
+	}
+	const augmenting = changed.find(file => kindOf(file) === 'spec' && AUGMENTS_TYPES.test(readFileSync(path.join(root, file), 'utf8')));
+	if (augmenting) {
+		return `global types in ${augmenting}`;
 	}
 	return changed.join(' ').length > FILE_ARGS_BUDGET ? `${changed.length} changed files` : null;
 }
@@ -96,7 +105,6 @@ export default function forkChecks({ root, changed, full }) {
 	const of = kind => changed.filter(file => kindOf(file) === kind);
 	const library = of('library').length !== 0;
 	const docs = of('docs');
-	const markdown = docs.filter(file => file.endsWith('.md'));
 	const steps = library ? librarySteps() : [];
 
 	// The library's ESLint and unit test steps already cover every file.
@@ -115,10 +123,10 @@ export default function forkChecks({ root, changed, full }) {
 			resources: 4,
 		});
 	}
-	if (markdown.length !== 0) {
+	if (docs.some(file => file.endsWith('.md'))) {
 		steps.push(
-			{ name: 'markdown links', command: node('scripts/check-markdown-links.js'), resources: 1 },
-			{ name: 'markdownlint', command: node('node_modules/markdownlint-cli/markdownlint.js', ...markdown), resources: 1 }
+			{ name: 'markdown links', command: 'pnpm run check-markdown-links', resources: 1 },
+			{ name: 'markdownlint', command: 'pnpm run lint:md', resources: 1 }
 		);
 	}
 	return { steps, summary: library ? 'library build and every check on it' : 'affected checks' };
